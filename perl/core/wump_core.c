@@ -696,6 +696,11 @@ int Perl_wump_main(pTHX) {
 #ifdef DEBUGGING
 	if (run.nprocs > 1 && PL_debug) croak("Wump: debug runloops are not supported during parallel execution");
 #endif
+	/* Even independent named captures use tied EXISTS on the same lazy
+	 * method-name table. Finish first use before any executor starts. */
+	if (run.nprocs > 1) {
+#include "wump_method_names.h"
+	}
 	Newxz(run.allocators, run.nprocs, struct wump_perl_allocator);
 	for (int i = 0; i < run.nprocs; i++) Perl_wump_allocator_init(aTHX_ &run.allocators[i]);
 	if (pthread_mutex_init(&run.registry, NULL)) {

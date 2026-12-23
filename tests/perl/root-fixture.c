@@ -103,6 +103,16 @@ static void executor_barrier_init(void) {
 	if (pthread_barrier_init(&executor_barrier, NULL, executor_slots)) abort();
 }
 
+static XS(xs_method_names_ready) {
+	dXSARGS;
+	PERL_UNUSED_VAR(cv);
+	if (items) croak("Usage: RootFixture::method_names_ready()");
+	for (unsigned i = 0; i < SV_CONSTS_COUNT; i++) {
+		if (!PL_sv_consts[i]) XSRETURN_NO;
+	}
+	XSRETURN_YES;
+}
+
 static XS(xs_executor_rendezvous) {
 	dXSARGS;
 	if (items || !PL_wump_task) croak("Usage: RootFixture::executor_rendezvous() inside an act");
@@ -642,6 +652,7 @@ XS_EXTERNAL(boot_RootFixture) {
 	newXS("RootFixture::make", xs_make, __FILE__);
 	newXS("RootFixture::malformed_utf8", xs_malformed_utf8, __FILE__);
 	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::execution_context", xs_execution_context, __FILE__));
+	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::method_names_ready", xs_method_names_ready, __FILE__));
 	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::executor_rendezvous", xs_executor_rendezvous, __FILE__));
 	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::publish_debug_args", xs_publish_debug_args, __FILE__));
 	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::root_debug_args", xs_root_debug_args, __FILE__));

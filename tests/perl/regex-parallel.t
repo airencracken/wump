@@ -5,6 +5,16 @@ use Test::More;
 use lib 'tests/perl/lib';
 use WumpTest ();
 
+{
+	local $ENV{WUMPPROCS} = 4;
+	WumpTest::check_program(q{
+		use Wump; use RootFixture;
+		die "parallel tied method cache is cold\n" unless RootFixture::method_names_ready();
+		print "parallel method names ready\n";
+	}, 0, qr/\Aparallel method names ready\n\z/,
+		'parallel execution initializes tied method names before first named capture');
+}
+
 for my $slots (1, 4) {
 	local $ENV{WUMPPROCS} = $slots;
 	WumpTest::check_program(q{

@@ -645,6 +645,14 @@ for my $pair (
 }
 require "$FindBin::Bin/yield.pl";
 apply_yield($source);
+# Perl lazily caches tied method names in a shared interpreter array.
+# Use the pinned header's names and native constructor, including slots
+# added for tied handles and arrays as well as named capture hashes.
+my $sv_header = read_file("$source/sv.h");
+my @methods = $sv_header =~ /^#\s*define SV_CONST_([A-Z]+)\s+\d+\s*$/mg;
+my ($slots) = $sv_header =~ /^#define SV_CONSTS_COUNT (\d+)$/m;
+defined($slots) && @methods == $slots or die "unexpected Perl SV_CONST table\n";
+write_file("$source/wump_method_names.h", join '', map { "\t\t(void)(SV_CONST($_));\n" } @methods);
 require "$FindBin::Bin/ordinary.pl";
 apply_ordinary($source);
 require "$FindBin::Bin/active.pl";
