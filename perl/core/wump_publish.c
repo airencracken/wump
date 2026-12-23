@@ -138,7 +138,9 @@ static void wump_publish_queue(pTHX_ wump_publish_work *work, SV *value) {
 		work->capacity = capacity;
 	}
 	if (!mg) {
-		Perl_wump_memory_mark(aTHX_ value, 0);
+		wump_shared *node = wump_memory_reserve(aTHX_ value);
+		if (!node) croak("Wump: cannot allocate publication metadata");
+		node->state = 0;
 		mg = sv_magicext(value, NULL, PERL_MAGIC_ext, &wump_publish_vtbl, NULL, 0);
 		mg->mg_flags |= MGf_COPY | MGf_LOCAL;
 	}

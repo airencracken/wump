@@ -167,8 +167,16 @@ static const void *wump_memory_actor(pTHX) {
 	return task ? (const void *)task : (const void *)&wump_root_actor;
 }
 
+/* The upper product bits mix arena addresses as well as offsets. A
+ * published bit identifies one bucket, so deletion only needs to check
+ * that chain for collisions. All changes take the metadata writer lock. */
+static UV wump_memory_index(const SV *value) {
+	uint64_t product = (PTR2UV(value) >> 3) * UINT64_C(0x9e3779b97f4a7c15);
+	return product >> (64 - WUMP_MEMORY_FILTER_SHIFT - 6);
+}
+
 static size_t wump_memory_bucket(const SV *value) {
-	return ((PTR2UV(value) >> 4) * (UV)2654435761U) & (WUMP_MEMORY_BUCKETS - 1);
+	return wump_memory_index(value) & (WUMP_MEMORY_BUCKETS - 1);
 }
 
 static wump_shared *wump_memory_find(struct wump_memory *memory, const SV *value) {
@@ -177,25 +185,27 @@ static wump_shared *wump_memory_find(struct wump_memory *memory, const SV *value
 	return NULL;
 }
 
-static UV wump_memory_filter_hash(const SV *value) {
-	return (PTR2UV(value) >> 3) * UINT64_C(0x9e3779b97f4a7c15);
+static void wump_memory_filter_mark(struct wump_memory *memory, const SV *value) {
+	UV index = wump_memory_index(value);
+	atomic_fetch_or_explicit(&memory->published[index >> 6],
+		UINT64_C(1) << (index & 63), memory_order_release);
 }
 
-static void wump_memory_filter_mark(struct wump_memory *memory, const SV *value) {
-	UV hash = wump_memory_filter_hash(value);
-	atomic_fetch_or_explicit(&memory->published[hash & (WUMP_MEMORY_FILTER_WORDS - 1)],
-		UINT64_C(1) << ((hash >> WUMP_MEMORY_FILTER_SHIFT) & 63), memory_order_release);
+static void wump_memory_filter_remove(struct wump_memory *memory, const SV *value) {
+	UV index = wump_memory_index(value);
+	for (wump_shared *node = memory->buckets[wump_memory_bucket(value)]; node; node = node->next)
+		if (wump_memory_index(node->value) == index) return;
+	atomic_fetch_and_explicit(&memory->published[index >> 6],
+		~(UINT64_C(1) << (index & 63)), memory_order_release);
 }
 
 static bool wump_memory_untracked(struct wump_memory *memory, const SV *value) {
-	/* Bits only accumulate, including after rollback and address reuse.
-	 * A positive result always goes through the authoritative registry.
-	 * This only classifies registry membership; implicit shared values and
-	 * native class-cache fields still require their own metadata guards. */
-	UV hash = wump_memory_filter_hash(value);
-	uint64_t word = atomic_load_explicit(
-		&memory->published[hash & (WUMP_MEMORY_FILTER_WORDS - 1)], memory_order_acquire);
-	return !(word & (UINT64_C(1) << ((hash >> WUMP_MEMORY_FILTER_SHIFT) & 63)));
+	/* Only final unlink can clear the last occupant. A positive probe
+	 * always goes through the authoritative registry. This says nothing
+	 * about implicit shared globals, stashes or native class caches. */
+	UV index = wump_memory_index(value);
+	uint64_t word = atomic_load_explicit(&memory->published[index >> 6], memory_order_acquire);
+	return !(word & (UINT64_C(1) << (index & 63)));
 }
 
 static void wump_memory_write_lock(pTHX_ bool numeric) {
@@ -300,33 +310,32 @@ void Perl_wump_numeric_pool_free(pTHX_ struct wump_perl_allocator *pool) {
 	free(reader);
 }
 
-void Perl_wump_memory_mark(pTHX_ SV *value, unsigned state) {
+/* During first publication reserve a real node before attaching magic.
+ * A recursive free of a colliding head must see this reservation even
+ * while its state is zero. The caller holds the metadata writer lock. */
+static wump_shared *wump_memory_reserve(pTHX_ SV *value) {
 	struct wump_memory *memory = aTHX->Iwump_memory;
-	Perl_wump_memory_lock(aTHX);
-	/* Announce the address before installing metadata. Publication completes
-	 * before a value escapes to another act, so its acquire probe cannot
-	 * mistake a registered value for an untracked one. Never clear this bit. */
-	wump_memory_filter_mark(memory, value);
 	wump_shared *node = wump_memory_find(memory, value);
-	if (!node && !state) {
-		Perl_wump_memory_unlock(aTHX);
-		return;
-	}
-	if (!node) {
-		node = calloc(1, sizeof(*node));
-		if (!node) {
-			Perl_wump_memory_unlock(aTHX);
-			croak("Wump: cannot allocate publication metadata");
-		}
-		node->value = value;
-		atomic_init(&node->access, 0);
-		size_t bucket = wump_memory_bucket(value);
-		node->next = memory->buckets[bucket];
-		memory->buckets[bucket] = node;
-		memory->nodes++;
-	}
-	node->state = state;
+	if (node) return node;
+	node = calloc(1, sizeof(*node));
+	if (!node) return NULL;
+	node->value = value;
+	atomic_init(&node->access, 0);
+	size_t bucket = wump_memory_bucket(value);
+	wump_memory_filter_mark(memory, value);
+	node->next = memory->buckets[bucket];
+	memory->buckets[bucket] = node;
+	memory->nodes++;
+	return node;
+}
+
+void Perl_wump_memory_mark(pTHX_ SV *value, unsigned state) {
+	Perl_wump_memory_lock(aTHX);
+	wump_shared *node = state ? wump_memory_reserve(aTHX_ value)
+		: wump_memory_find(aTHX->Iwump_memory, value);
+	if (node) node->state = state;
 	Perl_wump_memory_unlock(aTHX);
+	if (state && !node) croak("Wump: cannot allocate publication metadata");
 }
 
 int Perl_wump_memory_shared(pTHX_ const SV *value) {
@@ -583,6 +592,7 @@ void Perl_wump_memory_forget(pTHX_ SV *value) {
 		wump_shared *node = *link;
 		assert(!node->borrows && !atomic_load_explicit(&node->access, memory_order_relaxed));
 		*link = node->next;
+		wump_memory_filter_remove(memory, value);
 		memory->nodes--;
 		free(node);
 	}

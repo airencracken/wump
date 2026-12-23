@@ -607,9 +607,12 @@ before accessing guarded storage. No OS mutex remains held while a mutation
 invokes Perl callbacks.
 
 A bounded 128 KiB atomic filter lets registry probes for untracked heads
-avoid the metadata mutex. A positive result still checks the registry; bits
-are never cleared, so rollback and address reuse can only add false positives.
-This does not establish exclusive ownership. Repeated publication skips the
+avoid the metadata mutex. A positive result still checks the registry.
+All nodes mapping to one bit share a bucket. First publication reserves
+a node before installing magic. Pending and rolled-back nodes keep their
+bits until final unlink. Under the writer lock, unlink clears a bit only
+when no other node in the bucket maps to it. This lets recycled heads
+recover cheap misses without inferring ownership from an address. Repeated publication skips the
 graph walk only after checking the completed native marker and active writers.
 Published mortal values transfer their temporary references into private RV
 holders, preserving statement lifetime without cleanup changing shared TEMP

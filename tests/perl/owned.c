@@ -3,6 +3,7 @@
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); abort(); } } while (0)
 
@@ -26,6 +27,49 @@ static void private_paths(pTHX_ SV *value) {
 	CHECK(!Perl_wump_mutation_begin(aTHX_ value));
 	CHECK(!Perl_wump_capture_begin(aTHX_ value));
 	Perl_wump_memory_forget(aTHX_ value);
+}
+
+/* Exercise registry metadata without allowing any reads of the SV heads.
+ * The stride produces collisions in the multiplicative address filter.
+ * Discover a pair by observing whether a previously cold probe locks. */
+static void colliding_heads(pTHX) {
+	const size_t stride = 832040 * 8, length = stride + 4096;
+	char *arena = mmap(NULL, length, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+	CHECK(arena != MAP_FAILED);
+	bool tested = FALSE;
+	for (size_t off = 0; off < 4000; off += 32) {
+		SV *a = (SV *)(arena + off);
+		SV *b = (SV *)(arena + stride + off);
+		locks = 0;
+		CHECK(Perl_wump_memory_shared(aTHX_ a) == -1);
+		CHECK(Perl_wump_memory_shared(aTHX_ b) == -1);
+		if (locks) continue;
+		Perl_wump_memory_mark(aTHX_ a, 2);
+		locks = 0;
+		CHECK(Perl_wump_memory_shared(aTHX_ b) == -1);
+		if (!locks) {
+			Perl_wump_memory_forget(aTHX_ a);
+			continue;
+		}
+		Perl_wump_memory_mark(aTHX_ b, 1);
+		Perl_wump_memory_forget(aTHX_ a);
+		CHECK(Perl_wump_memory_shared(aTHX_ b) == 0);
+		Perl_wump_memory_mark(aTHX_ b, 2);
+		CHECK(Perl_wump_memory_shared(aTHX_ b) == 1);
+		Perl_wump_memory_mark(aTHX_ a, 1);
+		Perl_wump_memory_mark(aTHX_ a, 0);
+		Perl_wump_memory_forget(aTHX_ b);
+		locks = 0;
+		CHECK(Perl_wump_memory_shared(aTHX_ a) == -1 && locks);
+		Perl_wump_memory_forget(aTHX_ a);
+		locks = 0;
+		CHECK(Perl_wump_memory_shared(aTHX_ a) == -1);
+		CHECK(Perl_wump_memory_shared(aTHX_ b) == -1);
+		CHECK(!locks);
+		tested = TRUE;
+		break;
+	}
+	CHECK(tested && munmap(arena, length) == 0);
 }
 
 static int collection_free(pTHX_ SV *value, MAGIC *magic) {
@@ -98,6 +142,7 @@ int main(int argc, char **argv, char **env) {
 	PERL_SET_CONTEXT(interp);
 	perl_construct(interp);
 	dTHXa(interp);
+	colliding_heads(aTHX);
 	/* Root execution must classify ordinary scalars without the metadata
 	 * mutex too; explicit publication still preserves source-cache semantics. */
 	SV *root = newSVpvs("42");
@@ -158,7 +203,9 @@ int main(int argc, char **argv, char **env) {
 	SvREFCNT_dec(value);
 	SV *reused = newSViv(99);
 	CHECK(reused == value);
+	locks = 0;
 	private_paths(aTHX_ reused);
+	CHECK(!locks && "recycled private heads must recover mutex-free registry misses");
 	CHECK(SvIV(reused) == 99);
 	SvREFCNT_dec(reused);
 	ENTER;
