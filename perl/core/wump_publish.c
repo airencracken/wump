@@ -251,6 +251,11 @@ void Perl_wump_publish(pTHX_ SV *value) {
 }
 
 void Perl_wump_publish_store(pTHX_ SV *owner, SV *value) {
+	/* A bodyless scalar cannot carry publication magic. Exclude immortals
+	 * and check for native registry entries before skipping the shared
+	 * owner lookup. Globs, stashes and larger heads keep their own rules. */
+	if (owner && S_wump_unregistered(aTHX_ owner)
+		&& SvTYPE(owner) <= SVt_IV && !SvIMMORTAL(owner)) return;
 	/* Namespace globs are implicitly shared once acts can run. Before the
 	 * first activation, treating ordinary symbol replacement as an escape
 	 * upgrades constant values merely to attach publication magic. Native

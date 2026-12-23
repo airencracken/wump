@@ -98,8 +98,16 @@ C
 C
 	edit('sv.c', "                        if (CowREFCNT(sv)) {\n                            sv_buf_to_rw(sv);\n                            CowREFCNT(sv)--;",
 		"                        sv_buf_to_rw(sv);\n                        if (__atomic_fetch_sub((U8 *)(SvPVX(sv)+SvLEN(sv)-1), 1, __ATOMIC_ACQ_REL) != 0) {");
-	edit('sv.c', "#define plant_SV(p) \\\n    STMT_START {",
-		"#define plant_SV(p) \\\n    STMT_START { \\\n        Perl_wump_memory_forget(aTHX_ (SV *)(p));");
+	# A released head may still have a registry entry even after its magic
+	# has gone. Only a negative filter probe can skip unlinking that node.
+	my $forget = 'Perl_wump_memory_forget(aTHX_ (SV *)(p));';
+	my $release = "if (!S_wump_unregistered(aTHX_ (SV *)(p))) $forget";
+	if (index(read_file("$source/sv.c"), $forget) >= 0) {
+		edit('sv.c', $forget, $release);
+	} else {
+		my $plant = "#define plant_SV(p) \\\n    STMT_START {";
+		edit('sv.c', $plant, "$plant \\\n        $release");
+	}
 	edit('sv.c', '    return my_perl;', "    Perl_wump_memory_clone(aTHX);\n    return my_perl;");
 	edit('sv.c', "perl_clone(PerlInterpreter *proto_perl, UV flags)\n{",
 		"perl_clone(PerlInterpreter *proto_perl, UV flags)\n{\n    Perl_wump_memory_clone_check(proto_perl);");

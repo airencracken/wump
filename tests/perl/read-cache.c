@@ -22,6 +22,24 @@ struct wump_mutation *__wrap_Perl_wump_mutation_begin(pTHX_ SV *sv) {
 }
 END_EXTERN_C
 
+/* These probes run before first publication so no filter collision can
+ * legitimately require an ownership token. The unhandled result lets the
+ * caller follow the native Perl path, including all ordinary magic. */
+static void private_loads(pTHX) {
+	AV *array = newAV();
+	SV *ref = newRV_noinc((SV *)array);
+	av_push(array, newSViv(42));
+	bool handled = TRUE;
+	SSize_t top = PL_tmps_ix;
+	CHECK(!Perl_wump_load_rv(aTHX_ ref, SVt_PVAV, &handled) && !handled);
+	CHECK(PL_tmps_ix == top);
+	CHECK(!Perl_wump_load_av(aTHX_ array, -1, &handled) && !handled);
+	CHECK(PL_tmps_ix == top);
+	CHECK(!Perl_wump_lvalue_av(aTHX_ array, 4, TRUE, &handled) && !handled);
+	CHECK(PL_tmps_ix == top && AvFILLp(array) == 0);
+	SvREFCNT_dec(ref);
+}
+
 static void access_paths(pTHX) {
 	SV *values[] = {newSV(0), NULL};
 	watched = values[0];
@@ -72,6 +90,7 @@ int main(int argc, char **argv, char **env) {
 	Perl_wump_task_activate(aTHX_ &probe);
 	ENTER;
 	SAVETMPS;
+	private_loads(aTHX);
 	access_paths(aTHX);
 	FREETMPS;
 	LEAVE;

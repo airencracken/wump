@@ -185,4 +185,53 @@ C
 	substr($text, $at, 0, "  wump_scalar_loaded:\n");
 	write_file($file, "$marker\n$text");
 }
+
+# A lexical reference and its array are distinct publication boundaries.
+# Restrict direct access to one constant read with no user callbacks.
+sub apply_array_lifetimes {
+	edit('pp_hot.c', "    PL_multideref_pc = items;\n    bool replace = FALSE;", <<'C' =~ s/\n\z//r);
+    PL_multideref_pc = items;
+    bool replace = FALSE;
+
+    if (actions == (MDEREF_AV_padsv_vivify_rv2av_aelem | MDEREF_INDEX_const | MDEREF_FLAG_last)
+        && !(PL_op->op_flags & OPf_MOD)
+        && !(PL_op->op_private & (OPpMULTIDEREF_EXISTS | OPpMULTIDEREF_DELETE |
+                                  OPpMAYBE_LVSUB | OPpLVAL_DEFER | OPpLVAL_INTRO))) {
+        SV *ref = PAD_SVl(items[1].pad_offset);
+        if (S_wump_unregistered(aTHX_ ref) && SvTYPE(ref) == SVt_IV
+            && SvROK(ref) && !SvWEAKREF(ref)) {
+            AV *av = (AV *)SvRV(ref);
+            IV index = items[2].iv;
+            if (S_wump_unregistered(aTHX_ (SV *)av) && SvTYPE(av) == SVt_PVAV
+                && AvREAL(av) && !SvOBJECT(av) && !SvMAGIC(av)
+                && index >= 0 && index <= AvFILLp(av) && AvARRAY(av)[index]) {
+                /* An overlay installs magic on its array. No slot escapes
+                 * and finish performs the normal stack operation. */
+                sv = AvARRAY(av)[index];
+                goto finish;
+            }
+        }
+    }
+C
+	edit('av.c', <<'OLD', <<'NEW');
+            ary[i] = newSV_type(SVt_NULL);
+            sv_setsv_flags(ary[i], *strp,
+                           SV_DO_COW_SVSETSV|SV_NOSTEAL);
+OLD
+            /* SvGETMAGIC and the leak guard above stay in effect. A fresh
+             * destination cannot have aliases. Mirror sv_setsv_flags for a
+             * private bodyless integer, including the unsigned flag. */
+            SV *source = *strp;
+            if (S_wump_unregistered(aTHX_ source) && SvTYPE(source) == SVt_IV
+                && SvIOK(source) && !SvROK(source)) {
+                SV *copy = ary[i] = newSV_type(SVt_IV);
+                copy->sv_u.svu_iv = source->sv_u.svu_iv;
+                SvFLAGS(copy) |= SVf_IOK | SVp_IOK | (SvFLAGS(source) & SVf_IVisUV);
+            }
+            else {
+                ary[i] = newSV_type(SVt_NULL);
+                sv_setsv_flags(ary[i], source, SV_DO_COW_SVSETSV|SV_NOSTEAL);
+            }
+NEW
+}
 1;

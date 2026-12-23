@@ -1099,6 +1099,10 @@ static SV *wump_load_keep(pTHX_ SV *holder, SV *value) {
 
 SV *Perl_wump_load_rv(pTHX_ SV *value, svtype type, bool *handled) {
 	*handled = FALSE;
+	/* A borrow requires registry membership. Reject a definite miss
+	 * before allocating its mortal holder. A hit can be a collision,
+	 * so keep the full membership check and exception-safe ordering. */
+	if (S_wump_unregistered(aTHX_ (SV *)value)) return NULL;
 	SV *holder = sv_2mortal(newSV_type(SVt_IV));
 	wump_borrow *source = wump_borrow_start(aTHX_ value);
 	if (!source) return NULL;
@@ -1132,6 +1136,7 @@ SV *Perl_wump_load_rv(pTHX_ SV *value, svtype type, bool *handled) {
 
 SV *Perl_wump_load_av(pTHX_ AV *value, SSize_t index, bool *handled) {
 	*handled = FALSE;
+	if (S_wump_unregistered(aTHX_ (SV *)value)) return NULL;
 	SV *holder = sv_2mortal(newSV_type(SVt_IV));
 	wump_borrow *borrow = wump_borrow_start(aTHX_ (SV *)value);
 	if (!borrow) return NULL;

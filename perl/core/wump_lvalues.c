@@ -25,6 +25,7 @@ static SSize_t wump_lvalue_deferred_index(AV *value, SSize_t index) {
 
 SV *Perl_wump_lvalue_av(pTHX_ AV *value, SSize_t index, bool defer, bool *handled) {
 	*handled = FALSE;
+	if (S_wump_unregistered(aTHX_ (SV *)value)) return NULL;
 	SV *holder = sv_2mortal(newSV_type(SVt_IV));
 	wump_borrow *probe = wump_borrow_start(aTHX_ (SV *)value);
 	if (!probe) return NULL;

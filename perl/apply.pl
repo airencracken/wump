@@ -581,6 +581,7 @@ require "$FindBin::Bin/loads.pl";
 apply_loads($source);
 require "$FindBin::Bin/materialization.pl";
 apply_materialization($source);
+apply_array_lifetimes();
 require "$FindBin::Bin/parallel.pl";
 apply_parallel($source);
 require "$FindBin::Bin/regex.pl";
