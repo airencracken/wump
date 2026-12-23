@@ -449,7 +449,7 @@ exception. It does not certify a whole module, every argument type or callback
 path. The gate depends on configured execution slots, even with one actor.
 Single-slot permission is not proof of arbitrary XS reentrancy or affinity.
 
-Enforcement: [XS gate](../perl/core/wump_memory.c#L117),
+Enforcement: [XS gate](../perl/core/wump_memory.c#L115),
 [audits](../perl/xs.pl). Evidence: [XS boundaries](../tests/perl/xs-parallel.t),
 [JSON default-output boundary](../tests/perl/context-compat.t).
 

@@ -1,5 +1,9 @@
 # Passing execution state through Perl calls
 
+The [follow-up on scalar ownership](SCALAR-OWNERSHIP.md) tested the
+publication and read paths identified here. It cut four-executor backend
+time from 310 to 131 ms in a new paired comparison.
+
 The first parallel implementation is in `d41b0e1`, based on `e9bd761`.
 Both builds include the [private hash change](REVIVAL.md). The root-only
 diagnostic in that report cannot run child acts. These measurements use
