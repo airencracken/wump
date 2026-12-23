@@ -240,9 +240,9 @@ caches. Core scalar classification and that claim are one operation. A logical
 writer belongs to an act; another act must not pass it. A writer's own scalar
 conversion must still install its original cache where native Perl requires it.
 
-Enforcement: [claims](../perl/core/wump_memory.c#L458),
+Enforcement: [claims](../perl/core/wump_memory.c#L483),
 [core conversion](../perl/core/wump_reads.c#L28),
-[mutation](../perl/core/wump_memory.c#L706). Evidence:
+[mutation](../perl/core/wump_memory.c#L735). Evidence:
 [private/shared contracts](../tests/perl/owned.c),
 [read/write contention](../tests/perl/read-claims.c),
 [conversion behavior](../tests/perl/read-cache.c).
@@ -261,11 +261,22 @@ user callbacks. Logical writer/capture guards can survive supported callbacks
 and must unwind on errors and abandonment. Use the guarded APIs rather than
 assuming a direct internal mutex call installs every scheduling prohibition.
 
-Enforcement: [metadata guard and scheduling check](../perl/core/wump_memory.c#L687),
-[numeric admission](../perl/core/wump_memory.c#L359),
+An existing element in a private hash may use a published interned key under
+the same short reader protocol as cached integers. Exclude metadata writers
+and reject a key with an outstanding logical writer before inspecting the key.
+Require an unregistered ordinary hash with no magic, stash name or overlay.
+Only an exact interned key match with no encoding flags can succeed. Release
+the reader before returning the original element, which the hash still owns.
+No key bytes or entry pointers escape. Misses, special values and published
+containers retain the existing lookup and lifetime rules.
+
+Enforcement: [metadata guard and scheduling check](../perl/core/wump_memory.c#L715),
+[numeric admission](../perl/core/wump_memory.c#L402),
+[private hash lookup](../perl/core/wump_memory.c#L1080),
 [callback snapshots](../perl/core/wump_reads.c#L57). Evidence:
 [native integration](../tests/perl/native-integration.t),
-[numeric protocol](../tests/perl/numeric-admission.c),
+[reader protocol and publication](../tests/perl/numeric-admission.c),
+[alias and localization checks](../tests/perl/active.t),
 [operand callbacks](../tests/perl/operands.t).
 
 **MEM-5 — Proofs end at their boundary.** A released reader claim does not
@@ -275,7 +286,7 @@ afterward. Retaining an RV and retaining the extracted referent are different
 lifetime obligations.
 
 Enforcement: [read snapshots](../perl/core/wump_reads.c#L82),
-[capture tokens](../perl/core/wump_memory.c#L803). Evidence:
+[capture tokens](../perl/core/wump_memory.c#L883). Evidence:
 [reads](../tests/perl/reads.t), [operands](../tests/perl/operands.t),
 [scalar referents](../tests/perl/scalar-references.t).
 
@@ -299,7 +310,7 @@ The [parallel retirement fixture](../tests/perl/retirement-parallel.t) retains
 512 borrowed array slots while acts clear their owners, then checks exact
 destruction and domain quiescence on one/four slots.
 
-Enforcement: [retirement](../perl/core/wump_memory.c#L566),
+Enforcement: [retirement](../perl/core/wump_memory.c#L588),
 [SV storage](../perl/core/wump_storage_sv.c),
 [AV storage](../perl/core/wump_storage_av.c), [HV storage](../perl/core/wump_storage_hv.c).
 Evidence: [memory tests](../tests/perl/memory.t), [reclamation](../tests/perl/reclamation.c).

@@ -27,6 +27,43 @@ int __wrap_posix_memalign(void **output, size_t alignment, size_t bytes) {
 	return __real_posix_memalign(output, alignment, bytes);
 }
 
+static void private_hash_paths(pTHX) {
+	ENTER;
+	SAVETMPS;
+	HV *hash = newHV();
+	SV *key = newSVpvn_share("field", 5, 0);
+	SV *cell = newSViv(42);
+	CHECK(hv_store(hash, "field", 5, cell, 0));
+	Perl_wump_publish(aTHX_ key);
+	CHECK(SvIsCOW_shared_hash(key));
+	bool handled;
+	for (int i = 0; i < 3; i++) {
+		locks = 0;
+		SSize_t mark = PL_tmps_ix;
+		SV *read = Perl_wump_load_hv(aTHX_ hash, key, &handled);
+		CHECK(handled && read == cell);
+		SV *write = Perl_wump_lvalue_hv(aTHX_ hash, key, FALSE, &handled);
+		CHECK(handled && write == cell);
+		CHECK(PL_tmps_ix == mark && "private hash hits must not create mortals");
+		CHECK(!i || !locks);
+	}
+	SV *missing = newSVpvn_share("other", 5, 0);
+	Perl_wump_publish(aTHX_ missing);
+	CHECK(!Perl_wump_lvalue_hv(aTHX_ hash, missing, TRUE, &handled) && !handled);
+	CHECK(!hv_exists(hash, "other", 5));
+	/* Publication must immediately restore retention across deletion. */
+	Perl_wump_publish(aTHX_ (SV *)hash);
+	SV *saved = Perl_wump_load_hv(aTHX_ hash, key, &handled);
+	CHECK(handled && saved == cell);
+	hv_delete(hash, "field", 5, G_DISCARD);
+	CHECK(SvIV(saved) == 42);
+	SvREFCNT_dec(missing);
+	SvREFCNT_dec(key);
+	SvREFCNT_dec(hash);
+	FREETMPS;
+	LEAVE;
+}
+
 static void root_paths(pTHX_ PerlInterpreter *other) {
 	struct wump_perl_task task = {0};
 	task.interp = aTHX; task.main = 1;
@@ -34,6 +71,7 @@ static void root_paths(pTHX_ PerlInterpreter *other) {
 	struct wump_perl_allocator pool;
 	Perl_wump_allocator_init(aTHX_ &pool);
 	Perl_wump_allocator_activate(aTHX_ &pool);
+	private_hash_paths(aTHX);
 	OP op = {0}; op.op_type = OP_ADD;
 	OP *saved_op = PL_op;
 	SV **saved_sp = PL_stack_sp;
@@ -333,6 +371,7 @@ int main(int argc, char **argv, char **env) {
 	PERL_SET_CONTEXT(other); CHECK(perl_destruct(other) == 0); perl_free(other);
 	PERL_SYS_TERM();
 	puts("ok - warmed numeric admission takes no mutex and withdraws failed eligibility");
+	puts("ok - private hash hits avoid pins and warmed locks until publication");
 	puts("ok - recursive/nested interpreter regions and registration OOM retain safe fallback");
 	puts("ok - dormant slots rearm without allocation and merge safely");
 	puts("ok - independent numeric readers overlap and exclude metadata writers until both leave");

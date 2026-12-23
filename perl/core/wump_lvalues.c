@@ -87,6 +87,8 @@ static HE *wump_lvalue_hash_entry(pTHX_ HV *value, SV *key, bool create) {
 }
 
 SV *Perl_wump_lvalue_hv(pTHX_ HV *value, SV *key, bool defer, bool *handled) {
+	SV *hit = wump_private_hash_hit(aTHX_ value, key);
+	if (hit) { *handled = TRUE; return hit; }
 	*handled = FALSE;
 	SV *copy = wump_lvalue_key(aTHX_ key);
 	if (!copy) return NULL;

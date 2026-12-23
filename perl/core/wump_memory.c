@@ -339,6 +339,47 @@ int Perl_wump_memory_shared(pTHX_ const SV *value) {
 	return result;
 }
 
+/* For callback-free, non-suspending access only. A NULL reader means
+ * the recursive metadata mutex is held instead. */
+static struct wump_numeric_reader *wump_short_read_enter(pTHX_ struct wump_numeric_reader **slot) {
+	struct wump_numeric_reader *reader = NULL, *candidate = NULL;
+	if (!wump_metadata_depth) {
+		struct wump_perl_allocator *pool = S_wump_pool_context(aTHX);
+		if (pool) {
+			candidate = wump_numeric_pool(aTHX_ pool);
+			if (candidate && candidate->registered) reader = candidate;
+		}
+		if (reader) {
+			for (;;) {
+				atomic_store_explicit(&reader->active, 1, memory_order_seq_cst);
+				if (!atomic_load_explicit(&aTHX->Iwump_memory->numeric_writer, memory_order_seq_cst)) break;
+				atomic_store_explicit(&reader->active, 0, memory_order_release);
+				/* Wait without queuing on the writer mutex. Otherwise one
+				 * brief publication turns all waiting numeric readers into
+				 * serialized metadata writers themselves. */
+				wump_numeric_wait(&aTHX->Iwump_memory->numeric_writer);
+			}
+		}
+	}
+	if (!reader) wump_memory_write_lock(aTHX_ TRUE);
+	*slot = candidate;
+	return reader;
+}
+
+static void wump_short_read_warm(pTHX_ struct wump_numeric_reader *candidate) {
+	/* Only arm after two eligible operations without intervening metadata
+	 * writes. Cold admission itself does not advance the epoch. */
+	if (candidate->warm && candidate->epoch == aTHX->Iwump_memory->numeric_epoch)
+		wump_numeric_register(aTHX_ candidate);
+	candidate->warm = TRUE;
+	candidate->epoch = aTHX->Iwump_memory->numeric_epoch;
+}
+
+static void wump_short_read_leave(pTHX_ struct wump_numeric_reader *reader) {
+	if (reader) atomic_store_explicit(&reader->active, 0, memory_order_release);
+	else Perl_wump_memory_unlock(aTHX);
+}
+
 #if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK)
 static bool wump_numeric_source(pTHX_ SV *value) {
 	wump_shared *node = wump_memory_untracked(aTHX->Iwump_memory, value)
@@ -372,26 +413,8 @@ bool Perl_wump_numeric_enter(pTHX_ SV *target) {
 	OP *op = main ? aTHX->Iop : task->Iop;
 	if (!op || (op->op_type != OP_ADD && op->op_type != OP_MODULO)) return FALSE;
 	const OPCODE operation = op->op_type;
-	struct wump_numeric_reader *reader = NULL, *candidate = NULL;
-	if (!wump_metadata_depth) {
-		struct wump_perl_allocator *pool = S_wump_pool_context(aTHX);
-		if (pool) {
-			candidate = wump_numeric_pool(aTHX_ pool);
-			if (candidate && candidate->registered) reader = candidate;
-		}
-		if (reader) {
-			for (;;) {
-				atomic_store_explicit(&reader->active, 1, memory_order_seq_cst);
-				if (!atomic_load_explicit(&aTHX->Iwump_memory->numeric_writer, memory_order_seq_cst)) break;
-				atomic_store_explicit(&reader->active, 0, memory_order_release);
-				/* Wait without queuing on the writer mutex. Otherwise one
-				 * brief publication turns all waiting numeric readers into
-				 * serialized metadata writers themselves. */
-				wump_numeric_wait(&aTHX->Iwump_memory->numeric_writer);
-			}
-		}
-	}
-	if (!reader) wump_memory_write_lock(aTHX_ TRUE);
+	struct wump_numeric_reader *candidate;
+	struct wump_numeric_reader *reader = wump_short_read_enter(aTHX_ &candidate);
 	wump_shared *node = wump_memory_untracked(aTHX->Iwump_memory, target)
 		? NULL : wump_memory_find(aTHX->Iwump_memory, target);
 	/* These private layouts already have IV storage and need no allocation,
@@ -412,17 +435,7 @@ bool Perl_wump_numeric_enter(pTHX_ SV *target) {
 	if (operation == OP_ADD) {
 		if (lhs > IV_MAX / 2 || rhs > IV_MAX / 2) goto fallback;
 	} else if (!rhs) goto fallback;
-	if (!reader && candidate) {
-		/* Isolated arithmetic keeps the existing mutex path. Only two
-		 * eligible operations without intervening metadata writes arm a
-		 * slot for the next operation. Cold numeric admission itself does
-		 * not advance the epoch, so parallel loop warmup can make progress.
-		 * This decision affects cost only; both paths exclude writers. */
-		if (candidate->warm && candidate->epoch == aTHX->Iwump_memory->numeric_epoch)
-			wump_numeric_register(aTHX_ candidate);
-		candidate->warm = TRUE;
-		candidate->epoch = aTHX->Iwump_memory->numeric_epoch;
-	}
+	if (!reader && candidate) wump_short_read_warm(aTHX_ candidate);
 	/* These exact native branches only read cached IVs and store an IV,
 	 * invalidating the old private numeric/string caches just as sv_setiv.
 	 * They cannot allocate, throw, run get/set magic or decrement stack
@@ -436,8 +449,7 @@ bool Perl_wump_numeric_enter(pTHX_ SV *target) {
 	return TRUE;
 fallback:
 	if (candidate) candidate->warm = FALSE;
-	if (reader) atomic_store_explicit(&reader->active, 0, memory_order_release);
-	else Perl_wump_memory_unlock(aTHX);
+	wump_short_read_leave(aTHX_ reader);
 #else
 	PERL_UNUSED_ARG(target);
 #endif
@@ -450,8 +462,7 @@ void Perl_wump_numeric_leave(pTHX) {
 	struct wump_numeric_reader *reader = task->numeric_active;
 	task->numeric_active = NULL;
 	task->critical--;
-	if (reader) atomic_store_explicit(&reader->active, 0, memory_order_release);
-	else Perl_wump_memory_unlock(aTHX);
+	wump_short_read_leave(aTHX_ reader);
 }
 
 void Perl_wump_memory_check(pTHX_ const SV *value) {
@@ -1062,7 +1073,47 @@ SV *Perl_wump_load_av(pTHX_ AV *value, SSize_t index, bool *handled) {
 	return result;
 }
 
+/* The hash can be private while its compiled key is published. Match an
+ * existing interned key under the same writer exclusion as cached IVs.
+ * Only the private hash's own element escapes, just as in hv_fetch_ent.
+ * Do not retain a key pointer, alter key flags, or materialize a miss. */
+static SV *wump_private_hash_hit(pTHX_ HV *hv, SV *key) {
+	struct wump_memory *memory = aTHX->Iwump_memory;
+	if (!memory || !hv || !key || !PL_wump_task || !PL_curstackinfo
+		|| PL_phase == PERL_PHASE_DESTRUCT || (PL_signals & PERL_SIGNALS_UNSAFE_FLAG)
+		|| hv == PL_strtab || wump_memory_untracked(memory, key)) return NULL;
+
+	struct wump_numeric_reader *candidate;
+	struct wump_numeric_reader *reader = wump_short_read_enter(aTHX_ &candidate);
+	SV *result = NULL;
+	wump_shared *node = wump_memory_find(memory, key);
+	if (!node || node->state != 2 || (atomic_load_explicit(&node->access, memory_order_acquire) & WUMP_WRITER)
+		|| (!wump_memory_untracked(memory, (SV *)hv) && wump_memory_find(memory, (SV *)hv)))
+		goto done;
+	if (!wump_borrow_plain(aTHX_ key) || !SvPOK(key) || !SvIsCOW_shared_hash(key)
+		|| SvTYPE(hv) != SVt_PVHV || SvMAGIC(hv) || SvREADONLY(hv) || SvOBJECT(hv)
+		|| HvNAME_HEK(hv) || !HvSHAREKEYS(hv) || !HvARRAY(hv)
+		|| Perl_wump_overlay_active(aTHX_ (SV *)hv)) goto done;
+	const HEK *hek = SvSHARED_HEK_FROM_PV(SvPVX_const(key));
+	/* Other spellings may require UTF-8 normalization or a key swap. */
+	if (HEK_FLAGS(hek) || SvUTF8(key)) goto done;
+	/* Keep the exclusion interval bounded even with colliding keys. */
+	unsigned limit = 8;
+	for (HE *entry = HvARRAY(hv)[HEK_HASH(hek) & HvMAX(hv)]; entry && limit; entry = HeNEXT(entry), limit--) {
+		if (HeKEY_hek(entry) != hek) continue;
+		if (HeVAL(entry) != &PL_sv_undef && HeVAL(entry) != &PL_sv_placeholder)
+			result = HeVAL(entry);
+		break;
+	}
+	if (result && !reader && candidate) wump_short_read_warm(aTHX_ candidate);
+done:
+	wump_short_read_leave(aTHX_ reader);
+	return result;
+}
+
 SV *Perl_wump_load_hv(pTHX_ HV *value, SV *key, bool *handled) {
+	SV *hit = wump_private_hash_hit(aTHX_ value, key);
+	if (hit) { *handled = TRUE; return hit; }
 	*handled = FALSE;
 	/* Only cached ordinary string keys belong to this callback-free path.
 	 * Copy under the key's claim so hash UTF-8 canonicalization cannot change

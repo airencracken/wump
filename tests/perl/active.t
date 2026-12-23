@@ -21,6 +21,22 @@ for my $slots (1, 2, 4) {
 		sub exercise ($id) {
 			my $original = RootFixture::execution_context();
 			$_ = "private-$id";
+			my %fields = (count => $id);
+			my $alias = \$fields{count};
+			for (1..100) {
+				$fields{count} = $fields{count} + 1;
+			}
+			die "hash update lost its alias\n" unless $$alias == $id + 100;
+			{
+				local $fields{count} = -1;
+				yield;
+				die "hash lookup ignored localization\n" unless $fields{count} == -1;
+			}
+			die "hash value not restored\n" unless $fields{count} == $id + 100;
+			delete $fields{count};
+			die "missing key materialized on read\n" if defined($fields{count}) || exists $fields{count};
+			$fields{count} = $id;
+			die "deleted alias reused\n" unless $fields{count} == $id && $$alias == $id + 100;
 			yield;
 			die "unlocalized scalar lost its act\n" unless $_ eq "private-$id";
 			{
