@@ -1,5 +1,9 @@
 # Where to change the Perl core first
 
+The [parallel implementation and results](EXECUTION-CONTEXT.md) follow
+up on the first experiment below. The four-slot call loop gained 3.58×
+in throughput. Dashboard performance stayed flat.
+
 Keep one interpreter and shared code. Prototype **one execution context per
 act, selected at call boundaries**. Measure it first on subroutine calls.
 Make private message data the second experiment. The scheduler already runs
