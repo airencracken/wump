@@ -57,6 +57,13 @@ perl-mojo-cpu-bench: perl-build
 	perl bench/mojo-cpu.pl '$(abspath $(BUILD))/perl/perl-5.42.2/perl'
 
 STOCK_PERL = $(BUILD)/stock/perl/perl-5.42.2/perl
+.PHONY: bench-analysis bench-analysis-test bench-analysis-check
+bench-analysis bench-analysis-check: perl-build
+	perl bench/analysis.pl '$(abspath $(BUILD))/perl/perl-5.42.2/perl' '$(abspath $(STOCK_PERL))' $(if $(filter bench-analysis-check,$@),--require-win)
+
+bench-analysis-test: perl-build
+	perl tests/perl/analysis-bench.t '$(abspath $(BUILD))/perl/perl-5.42.2/perl' '$(abspath $(STOCK_PERL))'
+
 .PHONY: bench-matrix bench-matrix-test bench-matrix-check bench-matrix-check-test bench-matrix-report
 $(BUILD)/matrix-go: bench/matrix-worker.go | $(BUILD)
 	GOTOOLCHAIN=local GOPROXY=off GOTELEMETRY=off GOCACHE=$(abspath $(BUILD)/matrix-go-cache) go build -trimpath -o $@ $<
