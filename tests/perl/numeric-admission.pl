@@ -9,11 +9,14 @@ my $target = "$build/numeric-admission";
 my @command = (shellwords($Config{cc}), shellwords($Config{ccflags}), '-O2', '-g', '-pthread',
 	"-I$source", 'tests/perl/numeric-admission.c', "$source/libperl.a",
 	'-Wl,--wrap=pthread_mutex_lock', '-Wl,--wrap=posix_memalign',
+	'-Wl,--wrap=Perl_wump_numeric_enter', '-Wl,--wrap=Perl_wump_checkpoint',
 	shellwords($Config{ldflags}), shellwords($Config{perllibs}), '-o', $target);
 system @command;
 $? == 0 or die "numeric admission fixture failed to compile: $?\n";
 system 'timeout', '90s', $target;
 $? == 0 or die "numeric admission fixture failed: $?\n";
+system 'timeout', '90s', $target, '--first-publication';
+$? == 0 or die "first publication fixture failed: $?\n";
 my $log = "$build/numeric-admission-unguarded.log";
 my $status;
 {

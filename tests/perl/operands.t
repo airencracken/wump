@@ -191,4 +191,29 @@ WumpTest::check_program(q{
 }, 0, qr/\Aoperand callback parked\n\z/,
 	'abandoned warning callbacks unwind their operand frames and source roots');
 
+{
+	my ($a, $b, $divisor) = (17, 25, 5);
+	my $items = [7, 11];
+	sub chain_value ($x, $y, $d, $v) { (($x + $y) % $d) + $v->[0] + $v->[1] }
+	is(chain_value($a, $b, $divisor, $items), 20, 'integer chain reads private array slots');
+	RootFixture::scalar_publish($items);
+	is(chain_value($a, $b, $divisor, $items), 20, 'same chain after publishing the array');
+	eval { chain_value($a, $b, 0, $items) };
+	like($@, qr/Illegal modulus zero/, 'later modulo falls back and throws at zero');
+	is(chain_value($a, $b, -5, $items), 15, 'negative divisor preserves signed remainder after unwind');
+	is(chain_value($a, $b, 5, [0.5, 1]), 3.5, 'floating point source ends the integer sequence');
+	my $huge = 9223372036854775807;
+	is("" . (($a + $b) + $huge), '9223372036854775849', 'overflow in a later add uses native UV arithmetic');
+	{
+		package NumericFetch;
+		sub TIEARRAY { bless [], shift }
+		sub FETCH { push @{$_[0]}, $_[1]; die "fetch after add\n" if $_[1]; 7 }
+	}
+	tie my @tied, 'NumericFetch';
+	eval { chain_value($a, $b, $divisor, \@tied) };
+	is($@, "fetch after add\n", 'exception in a tied read after arithmetic propagates');
+	is_deeply([@{tied @tied}], [0, 1], 'fallback fetches each element once');
+	is(chain_value($a, $b, 5, [7, 11]), 20, 'ordinary arithmetic resumes after callback unwinds');
+}
+
 done_testing;

@@ -4,6 +4,7 @@
 #include <stdatomic.h>
 #include <pthread.h>
 #include <sched.h>
+#include "wump_array.h"
 
 enum { WUMP_MEMORY_BUCKETS = 4096, WUMP_WRITER = 0x80000000U };
 typedef struct wump_shared {
@@ -466,13 +467,46 @@ static bool wump_numeric_source(pTHX_ SV *value) {
 	 * before looking at the flags or the body they might be changing. */
 	if (node && ((atomic_load_explicit(&node->access, memory_order_acquire) & WUMP_WRITER)
 		|| node->state == 1)) return FALSE;
-	if (!SvIOK(value) || SvIsUV(value) || SvROK(value) || SvOBJECT(value)
-		|| SvVALID(value) || SvGMAGICAL(value) || SvTYPE(value) > SVt_PVMG
+	if ((SvFLAGS(value) & (SVf_IOK | SVf_IVisUV | SVf_ROK | SVs_OBJECT | SVs_GMG)) != SVf_IOK
+		|| SvVALID(value) || SvTYPE(value) > SVt_PVMG
 		|| SvTYPE(value) == SVt_INVLIST) return FALSE;
 	if (SvTYPE(value) == SVt_PVMG) {
 		for (MAGIC *mg = SvMAGIC(value); mg; mg = mg->mg_moremagic)
 			if (!Perl_wump_publish_magic(mg)) return FALSE;
 	}
+	return TRUE;
+}
+
+/* Called only with the numeric announcement or metadata lock held. Check
+ * every opcode separately, even if it aliases the preceding result. */
+static bool wump_numeric_eligible(pTHX_ OPCODE operation, SV *target, SV **stack, SV *previous) {
+	wump_shared *node = wump_memory_untracked(aTHX->Iwump_memory, target)
+		? NULL : wump_memory_find(aTHX->Iwump_memory, target);
+	/* These private layouts already have IV storage and need no allocation,
+	 * magic or COW handling. Cloned pads commonly retain a PVNV body even
+	 * when their current value is an integer. Reject offset PVs as well.
+	 * Published targets retain the general mutation and unwind protocol. */
+	if (node && (node->state || atomic_load_explicit(&node->access, memory_order_acquire)))
+		return FALSE;
+	svtype kind = SvTYPE(target);
+	if ((kind != SVt_IV && kind != SVt_PVIV && kind != SVt_PVNV) || SvOBJECT(target)
+		|| (SvFLAGS(target) & (SVf_THINKFIRST | SVf_IVisUV | SVf_OOK))) return FALSE;
+	SV *left = stack[-1], *right = stack[0];
+	/* The last result is still a private signed IV under this gate. */
+	if (!left || !right) return FALSE;
+	if (left != previous) {
+		/* A stacked target has passed the registry and layout checks.
+		 * Check its cached integer and get-magic flags as a source. */
+		if (left == target) {
+			if (!SvIOK(left) || SvGMAGICAL(left)) return FALSE;
+		} else if (!wump_numeric_source(aTHX_ left)) return FALSE;
+	}
+	if (right != previous && !wump_numeric_source(aTHX_ right)) return FALSE;
+	IV lhs = SvIVX(left), rhs = SvIVX(right);
+	if (lhs < 0 || rhs < 0) return FALSE;
+	if (operation == OP_ADD) {
+		if (lhs > IV_MAX / 2 || rhs > IV_MAX / 2) return FALSE;
+	} else if (!rhs) return FALSE;
 	return TRUE;
 }
 #endif
@@ -493,26 +527,7 @@ bool Perl_wump_numeric_enter(pTHX_ SV *target) {
 	const OPCODE operation = op->op_type;
 	struct wump_numeric_reader *candidate;
 	struct wump_numeric_reader *reader = wump_short_read_enter(aTHX_ &candidate);
-	wump_shared *node = wump_memory_untracked(aTHX->Iwump_memory, target)
-		? NULL : wump_memory_find(aTHX->Iwump_memory, target);
-	/* These private layouts already have IV storage and need no allocation,
-	 * magic or COW handling. Cloned pads commonly retain a PVNV body even
-	 * when their current value is an integer. Reject offset PVs as well.
-	 * Published targets retain the general mutation and unwind protocol. */
-	if (node && (node->state || atomic_load_explicit(&node->access, memory_order_acquire)))
-		goto fallback;
-	svtype kind = SvTYPE(target);
-	if ((kind != SVt_IV && kind != SVt_PVIV && kind != SVt_PVNV) || SvOBJECT(target)
-		|| (SvFLAGS(target) & (SVf_THINKFIRST | SVf_IVisUV | SVf_OOK))) goto fallback;
-	SV **stack = execution->Istack_sp;
-	SV *left = stack[-1], *right = stack[0];
-	if (!left || !right || !wump_numeric_source(aTHX_ left)
-		|| !wump_numeric_source(aTHX_ right)) goto fallback;
-	IV lhs = SvIVX(left), rhs = SvIVX(right);
-	if (lhs < 0 || rhs < 0) goto fallback;
-	if (operation == OP_ADD) {
-		if (lhs > IV_MAX / 2 || rhs > IV_MAX / 2) goto fallback;
-	} else if (!rhs) goto fallback;
+	if (!wump_numeric_eligible(aTHX_ operation, target, execution->Istack_sp, NULL)) goto fallback;
 	if (!reader && candidate) wump_short_read_warm(aTHX_ candidate);
 	/* These exact native branches only read cached IVs and store an IV,
 	 * invalidating the old private numeric/string caches just as sv_setiv.
@@ -534,13 +549,70 @@ fallback:
 	return FALSE;
 }
 
-void Perl_wump_numeric_leave(pTHX) {
-	struct wump_perl_task *task = PL_wump_task;
+static inline void wump_numeric_leave(pTHX_ struct wump_perl_task *task) {
 	assert(task && task->critical);
 	struct wump_numeric_reader *reader = task->numeric_active;
 	task->numeric_active = NULL;
 	task->critical--;
 	wump_short_read_leave(aTHX_ reader);
+}
+
+void Perl_wump_numeric_leave(pTHX) {
+	wump_numeric_leave(aTHX_ PL_wump_task);
+}
+
+/* Leave the larger multideref checks off the integer-only path. */
+__attribute__((noinline)) static SV *wump_numeric_array(pTHX_ struct wump_execution *execution, OP *op) {
+	UNOP_AUX_item *items = cUNOP_AUXx(op)->op_aux;
+	SV *slot = S_wump_array_slot(aTHX_ op, items, execution->Icurpad);
+	if (slot) execution->Imultideref_pc = items;
+	return slot;
+}
+
+/* Only the active dispatcher may share admission across opcodes.
+ * Charge each extra op against the current checkpoint budget. Leave
+ * one tick for the dispatcher to account for the first op. No stack
+ * extension, callbacks, dynamic ppaddr or scheduling while admitted. */
+OP *Perl_wump_numeric_finish(pTHX_ struct wump_perl_task *task, struct wump_execution *execution, OP *op, unsigned *ticks) {
+#if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK) && !defined(USE_DTRACE) \
+	&& !defined(DEBUGGING) && !defined(STRESS_REALLOC)
+	SV **sp = execution->Istack_sp;
+	SV *previous = *sp;
+	unsigned budget = *ticks - 1;
+	if (budget > 12) budget = 12;
+	unsigned count = 0;
+	for (; op && count < budget; count++, op = op->op_next) {
+		if (op->op_type == OP_CONST && op->op_ppaddr == Perl_pp_const) {
+			if (sp >= execution->Istack_max) break;
+			*++sp = cSVOPx_sv(op);
+		} else if (op->op_type == OP_PADSV && op->op_ppaddr == Perl_pp_padsv
+			&& !(op->op_flags & OPf_MOD)) {
+			if (sp >= execution->Istack_max) break;
+			*++sp = execution->Icurpad[op->op_targ];
+		} else if (op->op_type == OP_MULTIDEREF && op->op_ppaddr == Perl_pp_multideref) {
+			if (sp >= execution->Istack_max) break;
+			SV *slot = wump_numeric_array(aTHX_ execution, op);
+			if (!slot) break;
+			*++sp = slot;
+		} else if ((op->op_type == OP_ADD && op->op_ppaddr == Perl_pp_add)
+			|| (op->op_type == OP_MODULO && op->op_ppaddr == Perl_pp_modulo)) {
+			SV *target = (op->op_flags & OPf_STACKED) ? sp[-1] : execution->Icurpad[op->op_targ];
+			if (!target || !wump_numeric_eligible(aTHX_ op->op_type, target, sp, previous)) break;
+			IV lhs = SvIVX(sp[-1]), rhs = SvIVX(sp[0]);
+			IV result = op->op_type == OP_ADD ? lhs + rhs : lhs % rhs;
+			(void)SvIOK_only(target);
+			SvIV_set(target, result);
+			*--sp = previous = target;
+		} else break;
+	}
+	execution->Istack_sp = sp;
+	*ticks -= count;
+#else
+	PERL_UNUSED_ARG(execution);
+	PERL_UNUSED_ARG(ticks);
+#endif
+	wump_numeric_leave(aTHX_ task);
+	return op;
 }
 
 void Perl_wump_memory_check(pTHX_ const SV *value) {

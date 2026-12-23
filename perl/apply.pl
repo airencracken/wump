@@ -581,7 +581,7 @@ require "$FindBin::Bin/loads.pl";
 apply_loads($source);
 require "$FindBin::Bin/materialization.pl";
 apply_materialization($source);
-apply_array_lifetimes();
+apply_array_lifetimes($source);
 require "$FindBin::Bin/parallel.pl";
 apply_parallel($source);
 require "$FindBin::Bin/regex.pl";
@@ -624,6 +624,7 @@ edit('pp.c', '    SvLOCK(sv);', '    if (PL_wump_task) Perl_wump_lock(aTHX_ sv);
 for my $pair (
 	["$FindBin::Bin/core/wump_core.c", "$source/wump_core.c"],
 	["$FindBin::Bin/core/wump_select.c", "$source/wump_select.c"],
+	["$FindBin::Bin/core/wump_array.h", "$source/wump_array.h"],
 	["$FindBin::Bin/core/wump_scalar.h", "$source/wump_scalar.h"],
 	["$FindBin::Bin/core/wump_alloc.c", "$source/wump_alloc.c"],
 	["$FindBin::Bin/core/wump_reads.c", "$source/wump_reads.c"],

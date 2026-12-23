@@ -154,6 +154,13 @@ static void check_slots(pTHX) {
 	CHECK(created && !SvOK(created));
 	CHECK(PL_stack_sp == PL_stack_base + full_mark + 1 && *PL_stack_sp == created);
 	CHECK(PL_stack_max - PL_stack_base > capacity);
+	/* A second read of the initialized cell should resolve the binding
+	 * only once. Use the same public accessor as the missing-slot case. */
+	__atomic_store_n(&public_loads, 0, __ATOMIC_RELAXED);
+	PL_op = (OP *)&load;
+	CHECK(Perl_wump_active_runops(aTHX_ &main_task) == 0);
+	CHECK(*PL_stack_sp == created);
+	CHECK(__atomic_load_n(&public_loads, __ATOMIC_RELAXED) == 1);
 #ifdef PERL_RC_STACK
 	while (PL_stack_sp > PL_stack_base + stack_mark) SvREFCNT_dec(*PL_stack_sp--);
 #endif

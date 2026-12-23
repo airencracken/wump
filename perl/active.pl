@@ -12,8 +12,20 @@ sub apply_active {
 #include "feature.h"
 #include "wump_runtime_internal.h"
 
+/* GvSVn normally repeats GvSV on a hit. Its public Wump accessor
+ * resolves the act-local binding, so retain that result until the push.
+ * Missing cells still require native initialization and a fresh lookup. */
+static inline SV *S_wump_active_scalar(pTHX_ GV *gv) {
+    SV *value = GvSV(gv);
+#ifdef PERL_DONT_CREATE_GVSV
+    if (!value) value = GvSV(gv_SVadd(gv));
+#endif
+    return value;
+}
+
 OP *Perl_wump_read_impl_add(pTHX);
 OP *Perl_wump_read_impl_modulo(pTHX);
+OP *Perl_wump_numeric_finish(pTHX_ struct wump_perl_task *task, struct wump_execution *execution, OP *op, unsigned *ticks);
 
 /* Header inline helpers retain dynamic context selection. Only the opcode
  * bodies and their dispatcher use the act owned by this C invocation. */
@@ -39,6 +51,16 @@ C
 		$body =~ s/    if \(!S_wump_context_seen\(aTHX\)\) return Perl_wump_plain_\Q$name\E\(aTHX\);\n//g;
 		$body =~ s/\QPP(pp_$name)\E/__attribute__((always_inline)) static inline OP *\nS_wump_active_$name(pTHX_ struct wump_perl_task *wump_task, struct wump_execution *execution)/;
 		$body =~ s/\n\{\n/\n{\n    PERL_UNUSED_ARG(wump_task);\n    PERL_UNUSED_ARG(execution);\n/;
+		if ($name eq 'gvsv') {
+			$body =~ s/GvSVn\(cGVOP_gv\)/S_wump_active_scalar(aTHX_ cGVOP_gv)/
+				or die "missing active scalar lookup\n";
+		}
+		if ($name eq 'add' || $name eq 'modulo') {
+			$body =~ s/struct wump_execution \*execution\)/struct wump_execution *execution, unsigned *ticks)/
+				or die "missing active numeric signature $name\n";
+			$body =~ s/OP \*next = NORMAL;\n        Perl_wump_numeric_leave\(aTHX\);\n        return next;/return Perl_wump_numeric_finish(aTHX_ wump_task, execution, NORMAL, ticks);/
+				or die "missing active numeric exit $name\n";
+		}
 		$active .= "\n$body";
 	}
 	$active .= <<'C';
@@ -62,9 +84,10 @@ C
 	for my $spec (@specs) {
 		my $name = $spec->[1];
 		my $opcode = uc($name);
+		my $budget = $name eq 'add' || $name eq 'modulo' ? ', &ticks' : '';
 		$active .= "        case OP_$opcode:\n"
 			. "            op = op->op_ppaddr == Perl_pp_$name\n"
-			. "                ? S_wump_active_$name(aTHX_ wump_task, execution) : op->op_ppaddr(aTHX);\n"
+			. "                ? S_wump_active_$name(aTHX_ wump_task, execution$budget) : op->op_ppaddr(aTHX);\n"
 			. "            break;\n";
 	}
 	$active .= execution_cases('op');

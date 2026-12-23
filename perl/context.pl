@@ -93,6 +93,12 @@ sub apply_execution {
 		for my $name (@ops) {
 			my $sig = $name eq 'argelem' ? qr/PP_wrapped\(pp_argelem,[^{}]+?\)/ : qr/PP\(pp_\Q$name\E\)/;
 			my ($body) = $text =~ /^$sig\n(\{.*?^\})\n/ms or die "missing execution opcode $name\n";
+			if ($name eq 'multideref') {
+				# Only active dispatch calls this variant. The local element
+				# guard rejects absent tasks and OP_DELETE, neither applies.
+				$body =~ s/^    Perl_wump_local_elements_check\(aTHX\);\n//m
+					or die "missing multideref local check\n";
+			}
 			$calls .= "OP *\nPerl_wump_exec_$name(pTHX_ struct wump_execution *execution)\n$body\n";
 		}
 		write_file("$source/$header", $calls);

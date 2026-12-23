@@ -12,6 +12,21 @@
 
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); abort(); } } while (0)
 static _Thread_local unsigned locks;
+static _Thread_local unsigned admissions, hooks;
+static _Thread_local OP *checkpoint;
+extern void __real_Perl_wump_checkpoint(pTHX);
+void __wrap_Perl_wump_checkpoint(pTHX) {
+	if (checkpoint) {
+		CHECK(!PL_wump_task->critical && PL_op == checkpoint);
+		checkpoint = NULL;
+	}
+	__real_Perl_wump_checkpoint(aTHX);
+}
+extern bool __real_Perl_wump_numeric_enter(pTHX_ SV *);
+bool __wrap_Perl_wump_numeric_enter(pTHX_ SV *target) {
+	admissions++;
+	return __real_Perl_wump_numeric_enter(aTHX_ target);
+}
 static _Thread_local bool fail_registration, writer_thread;
 static _Atomic unsigned writer_locked;
 extern int __real_pthread_mutex_lock(pthread_mutex_t *);
@@ -126,6 +141,77 @@ static void registry_paths(pTHX) {
 	SvREFCNT_dec(hash);
 }
 
+extern OP *Perl_pp_add(pTHX);
+extern OP *Perl_pp_modulo(pTHX);
+extern OP *Perl_pp_const(pTHX);
+extern OP *Perl_pp_padsv(pTHX);
+
+static OP *hooked_add(pTHX) {
+	CHECK(!PL_wump_task->critical);
+	hooks++;
+	return Perl_pp_add(aTHX);
+}
+
+static void numeric_chain(pTHX_ struct wump_perl_task *task) {
+	/* ((40 + 2) % 5) + 7. Exercise the active dispatcher, including
+	 * the stacked final operation and a custom ppaddr in the same tree. */
+	OP first = {0}, mod = {0}, padsv = {0}, last = {0};
+	SVOP constant = {0};
+	first.op_type = OP_ADD; first.op_ppaddr = Perl_pp_add; first.op_targ = 1;
+	first.op_next = (OP *)&constant;
+	constant.op_type = OP_CONST; constant.op_ppaddr = Perl_pp_const;
+	constant.op_sv = newSViv(5); constant.op_next = &mod;
+	mod.op_type = OP_MODULO; mod.op_ppaddr = Perl_pp_modulo; mod.op_targ = 2;
+	mod.op_next = &padsv;
+	padsv.op_type = OP_PADSV; padsv.op_ppaddr = Perl_pp_padsv; padsv.op_targ = 3;
+	padsv.op_next = &last;
+	last.op_type = OP_ADD; last.op_flags = OPf_STACKED;
+	OP *saved_op = PL_op;
+	SV **saved_pad = PL_curpad;
+	SV *pad[] = {NULL, newSViv(0), newSViv(0), newSViv(7)};
+	PL_curpad = pad;
+	SV *lhs = newSViv(40), *rhs = newSViv(2);
+	Perl_wump_publish(aTHX_ pad[3]);
+	SSize_t mark = PL_stack_sp - PL_stack_base;
+	for (int hook = 0; hook < 2; hook++) {
+		last.op_ppaddr = hook ? hooked_add : Perl_pp_add;
+		PL_op = &first;
+		*++PL_stack_sp = lhs; *++PL_stack_sp = rhs;
+		admissions = hooks = 0;
+		CHECK(Perl_wump_active_runops(aTHX_ task) == 0);
+		CHECK(PL_stack_sp == PL_stack_base + mark + 1 && *PL_stack_sp == pad[2]);
+		CHECK(SvIV(pad[1]) == 42 && SvIV(pad[2]) == 9 && !task->critical);
+		CHECK(hooks == (unsigned)hook);
+#if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK) && !defined(USE_DTRACE) && !defined(DEBUGGING) && !defined(STRESS_REALLOC)
+		CHECK(admissions == 1 + (unsigned)hook && "adjacent integer operations should share admission");
+#endif
+		PL_stack_sp = PL_stack_base + mark;
+	}
+	/* Start with ADD, then 130 pairs of CONST and stacked ADD. After
+	 * 256 ops the dispatcher must checkpoint before the 128th pair's
+	 * addition, even if it has budget left in a numeric sequence. */
+	SVOP constants[130] = {0};
+	OP adds[130] = {0};
+	for (int i = 0; i < 130; i++) {
+		constants[i] = constant;
+		constants[i].op_next = &adds[i];
+		adds[i].op_type = OP_ADD; adds[i].op_ppaddr = Perl_pp_add;
+		adds[i].op_flags = OPf_STACKED;
+		if (i) adds[i - 1].op_next = (OP *)&constants[i];
+	}
+	first.op_next = (OP *)constants;
+	checkpoint = &adds[127];
+	PL_op = &first;
+	*++PL_stack_sp = lhs; *++PL_stack_sp = rhs;
+	CHECK(Perl_wump_active_runops(aTHX_ task) == 0);
+	CHECK(!checkpoint && !task->critical);
+	CHECK(PL_stack_sp == PL_stack_base + mark + 1 && SvIV(*PL_stack_sp) == 692);
+	PL_stack_sp = PL_stack_base + mark;
+	PL_op = saved_op; PL_curpad = saved_pad;
+	SvREFCNT_dec(lhs); SvREFCNT_dec(rhs); SvREFCNT_dec(constant.op_sv);
+	for (int i = 1; i <= 3; i++) SvREFCNT_dec(pad[i]);
+}
+
 static void root_paths(pTHX_ PerlInterpreter *other) {
 	struct wump_perl_task task = {0};
 	task.interp = aTHX; task.main = 1;
@@ -136,6 +222,7 @@ static void root_paths(pTHX_ PerlInterpreter *other) {
 	private_hash_paths(aTHX);
 	callee_paths(aTHX);
 	registry_paths(aTHX);
+	numeric_chain(aTHX_ &task);
 	OP op = {0}; op.op_type = OP_ADD;
 	OP *saved_op = PL_op;
 	SV **saved_sp = PL_stack_sp;
@@ -235,16 +322,17 @@ static void root_paths(pTHX_ PerlInterpreter *other) {
 
 typedef struct fixture {
 	PerlInterpreter *interp;
-	SV *source;
+	SV *source, *published;
 	COP *cop;
 	HV *stash;
 	GV *default_gv;
 	_Atomic unsigned ready[2], start[2], entered[2], release[2], writer_done;
+	_Atomic unsigned published_done;
 	_Atomic unsigned setup_ready[2], setup_go;
 	_Atomic unsigned gate_ready, gate_release, writer_go, mutex_calls[2];
 	_Atomic unsigned query_ready, query_go, query_done, query_release;
 	struct wump_perl_allocator pools[4];
-	bool unguarded;
+	bool unguarded, first_publication;
 } fixture;
 typedef struct argument { fixture *f; int id; } argument;
 
@@ -297,24 +385,24 @@ static void *exercise(void *arg) {
 		atomic_store(&f->query_ready, 1);
 		while (!atomic_load(&f->query_go)) sched_yield();
 		Perl_wump_mutation_end(aTHX_ completed);
-		CHECK(Perl_wump_memory_shared(aTHX_ f->source) == 1);
-		Perl_wump_memory_check(aTHX_ f->source);
-		CHECK(Perl_wump_is_shared(aTHX_ f->source));
+		CHECK(Perl_wump_memory_shared(aTHX_ f->published) == 1);
+		Perl_wump_memory_check(aTHX_ f->published);
+		CHECK(Perl_wump_is_shared(aTHX_ f->published));
 		CHECK(!Perl_wump_is_shared(aTHX_ private_value));
 		CHECK(!Perl_wump_is_shared(aTHX_ (SV *)private_hash));
 		CHECK(Perl_wump_is_shared(aTHX_ (SV *)f->stash));
 		CHECK(Perl_wump_is_shared(aTHX_ (SV *)f->default_gv));
-		struct wump_shared *claim = Perl_wump_read_begin(aTHX_ f->source);
+		struct wump_shared *claim = Perl_wump_read_begin(aTHX_ f->published);
 		CHECK(claim);
 		Perl_wump_read_end(aTHX_ claim);
-		struct wump_borrow *capture = Perl_wump_capture_begin(aTHX_ f->source);
+		struct wump_borrow *capture = Perl_wump_capture_begin(aTHX_ f->published);
 		CHECK(capture);
 		size_t pins, retired, nodes;
 		Perl_wump_memory_stats(aTHX_ &pins, &retired, &nodes);
 		CHECK(pins && nodes);
 		Perl_wump_capture_end(aTHX_ capture);
 		Perl_wump_memory_collect(aTHX);
-		Perl_wump_publish(aTHX_ f->source);
+		Perl_wump_publish(aTHX_ f->published);
 		atomic_store(&f->query_done, 1);
 		while (!atomic_load(&f->query_release)) sched_yield();
 		SvREFCNT_dec(private_value);
@@ -327,6 +415,10 @@ static void *exercise(void *arg) {
 		Perl_wump_memory_unlock(aTHX);
 		while (!atomic_load(&f->writer_go)) sched_yield();
 		writer_thread = TRUE;
+		if (f->first_publication) {
+			Perl_wump_publish(aTHX_ f->source);
+			atomic_store(&f->published_done, 1);
+		}
 		bool busy;
 		struct wump_mutation *guard;
 		do {
@@ -392,7 +484,13 @@ int main(int argc, char **argv, char **env) {
 	f.default_gv = PL_defgv;
 	f.unguarded = argc == 2 && strEQ(argv[1], "--unguarded-reader");
 	f.source = newSViv(42);
-	Perl_wump_publish(aTHX_ f.source);
+	/* Keep the concurrent registry probes on an already published head.
+	 * The writer must also wait before attaching the first publication
+	 * marker to a private operand currently being read. */
+	f.first_publication = argc == 2 && strEQ(argv[1], "--first-publication");
+	f.published = f.first_publication ? newSViv(42) : SvREFCNT_inc(f.source);
+	Perl_wump_publish(aTHX_ f.published);
+	CHECK(!!Perl_wump_is_shared(aTHX_ f.source) != f.first_publication);
 	for (int id = 0; id < 4; id++) Perl_wump_allocator_init(aTHX_ &f.pools[id]);
 	pthread_t threads[4]; argument args[4] = {{&f, 0}, {&f, 1}, {&f, 2}, {&f, 3}};
 	CHECK(pthread_create(&threads[0], NULL, exercise, &args[0]) == 0);
@@ -414,9 +512,11 @@ int main(int argc, char **argv, char **env) {
 	bool queried = wait_flag(&f.query_done, 1000);
 	atomic_store(&f.writer_go, 1);
 	bool writer_started = wait_flag(&writer_locked, 3000);
-	bool premature = atomic_load(&f.writer_done) != 0;
+	/* Observe publication itself. A later mutation can block separately. */
+	_Atomic unsigned *done = f.first_publication ? &f.published_done : &f.writer_done;
+	bool premature = atomic_load(done) != 0;
 	atomic_store(&f.release[0], 1);
-	premature |= wait_flag(&f.writer_done, 250);
+	premature |= wait_flag(done, 250);
 	atomic_store(&f.release[1], 1);
 	atomic_store(&f.query_release, 1);
 	for (int id = 0; id < 4; id++) CHECK(pthread_join(threads[id], NULL) == 0);
@@ -428,12 +528,20 @@ int main(int argc, char **argv, char **env) {
 	CHECK(overlap && "independent numeric readers must be admitted concurrently");
 	CHECK(writer_started && "writer must acquire metadata mutex while numeric readers run");
 	CHECK(!premature && "metadata writer passed an admitted numeric reader");
+	CHECK(!f.first_publication || atomic_load(&f.published_done));
 	CHECK(atomic_load(&f.writer_done) && SvIV(f.source) == 99);
+	CHECK(Perl_wump_is_shared(aTHX_ f.source));
+	SvREFCNT_dec(f.published);
 	SvREFCNT_dec(f.source);
 	PL_perl_destruct_level = 2;
 	CHECK(perl_destruct(interp) == 0); perl_free(interp);
 	PERL_SET_CONTEXT(other); CHECK(perl_destruct(other) == 0); perl_free(other);
 	PERL_SYS_TERM();
+	if (f.first_publication) {
+		puts("ok - first publication waits for both numeric readers");
+		return 0;
+	}
+	puts("ok - bounded integer chains share admission and exit before opcode hooks");
 	puts("ok - warmed numeric admission takes no mutex and withdraws failed eligibility");
 	puts("ok - private hash hits avoid pins and warmed locks until publication");
 	puts("ok - recursive/nested interpreter regions and registration OOM retain safe fallback");

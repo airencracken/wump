@@ -186,32 +186,18 @@ C
 	write_file($file, "$marker\n$text");
 }
 
-# A lexical reference and its array are distinct publication boundaries.
-# Restrict direct access to one constant read with no user callbacks.
 sub apply_array_lifetimes {
-	edit('pp_hot.c', "    PL_multideref_pc = items;\n    bool replace = FALSE;", <<'C' =~ s/\n\z//r);
-    PL_multideref_pc = items;
-    bool replace = FALSE;
+	my ($source) = @_;
+	edit('pp_hot.c', '#include "feature.h"', "#include \"feature.h\"\n#include \"wump_array.h\"");
+	my $anchor = "    PL_multideref_pc = items;\n    bool replace = FALSE;";
+	# Upgrade the original inline check as well as pristine sources.
+	my $text = read_file("$source/pp_hot.c");
+	my ($old) = $text =~ /(\Q$anchor\E\n\n    if \(actions == \(MDEREF_AV_padsv_vivify_rv2av_aelem .*?goto finish;\n            \}\n        \}\n    \})/s;
+	edit('pp_hot.c', $old // $anchor, $anchor . <<'C' =~ s/\n\z//r);
 
-    if (actions == (MDEREF_AV_padsv_vivify_rv2av_aelem | MDEREF_INDEX_const | MDEREF_FLAG_last)
-        && !(PL_op->op_flags & OPf_MOD)
-        && !(PL_op->op_private & (OPpMULTIDEREF_EXISTS | OPpMULTIDEREF_DELETE |
-                                  OPpMAYBE_LVSUB | OPpLVAL_DEFER | OPpLVAL_INTRO))) {
-        SV *ref = PAD_SVl(items[1].pad_offset);
-        if (S_wump_unregistered(aTHX_ ref) && SvTYPE(ref) == SVt_IV
-            && SvROK(ref) && !SvWEAKREF(ref)) {
-            AV *av = (AV *)SvRV(ref);
-            IV index = items[2].iv;
-            if (S_wump_unregistered(aTHX_ (SV *)av) && SvTYPE(av) == SVt_PVAV
-                && AvREAL(av) && !SvOBJECT(av) && !SvMAGIC(av)
-                && index >= 0 && index <= AvFILLp(av) && AvARRAY(av)[index]) {
-                /* An overlay installs magic on its array. No slot escapes
-                 * and finish performs the normal stack operation. */
-                sv = AvARRAY(av)[index];
-                goto finish;
-            }
-        }
-    }
+
+    sv = S_wump_array_slot(aTHX_ PL_op, items, PL_curpad);
+    if (sv) goto finish;
 C
 	edit('av.c', <<'OLD', <<'NEW');
             ary[i] = newSV_type(SVt_NULL);
