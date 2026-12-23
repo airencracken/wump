@@ -50,6 +50,31 @@ static void rendezvous(fixture *f) {
 	if (result != 0 && result != PTHREAD_BARRIER_SERIAL_THREAD) abort();
 }
 
+#ifndef WUMP_TASK_LEGACY
+/* No barriers or scheduler calls between selections. An optimizer must
+ * observe a task replacement even when both interpreters are already warm. */
+static bool reselect(pTHX_ PerlInterpreter *other) {
+	struct wump_perl_task first = {.interp = aTHX}, second = {.interp = aTHX};
+	struct wump_perl_task nested = {.interp = other};
+	activate(other, &nested);
+	bool ok = PL_wump_task == NULL && &PL_op == &aTHX->Iop;
+	activate(aTHX_ &first);
+	ok &= PL_wump_task == &first && &PL_stack_sp == &first.Istack_sp;
+	activate(aTHX_ &second);
+	ok &= PL_wump_task == &second && &PL_stack_sp == &second.Istack_sp;
+	activate(other, &nested);
+	ok &= PL_wump_task == NULL && &PL_stack_sp == &aTHX->Istack_sp;
+	{
+		dTHXa(other);
+		ok &= PL_wump_task == &nested && &PL_op == &nested.Iop;
+	}
+	activate(aTHX_ &first);
+	ok &= PL_wump_task == &first && &PL_op == &first.Iop;
+	activate(aTHX_ NULL);
+	return ok && PL_wump_task == NULL && &PL_op == &aTHX->Iop;
+}
+#endif
+
 static void *exercise(void *arg) {
 	thread_arg *ctx = arg;
 	fixture *f = ctx->f;
@@ -107,8 +132,8 @@ static void *exercise(void *arg) {
 			if (PL_wump_task != NULL || PL_op != f->other_root || &PL_op != &aTHX->Iop)
 				atomic_store(&f->failed, 1);
 #ifdef WUMP_CONTEXT_PROBE
-			/* Another interpreter's active task must not put this never-used
-			 * interpreter onto the task/allocator selector path. */
+			/* A foreign act must leave these root lvalues intact without
+			 * calling the out-of-line task or allocator selectors. */
 			if (!inactive_root(aTHX)) atomic_store(&f->cold_failed, 1);
 #endif
 		}
@@ -155,6 +180,9 @@ int main(int argc, char **argv, char **env) {
 	rendezvous(&f);
 	for (int i = 0; i < 2; i++) if (pthread_join(threads[i], NULL)) abort();
 	pthread_barrier_destroy(&f.barrier);
+#ifndef WUMP_TASK_LEGACY
+	if (!reselect(aTHX_ f.other)) atomic_store(&f.failed, 1);
+#endif
 	activate(aTHX_ NULL);
 	PERL_SET_CONTEXT(f.other);
 	perl_destruct(f.other);

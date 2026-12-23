@@ -291,17 +291,20 @@ S_wump_context_mark(pTHX)
 PERL_STATIC_INLINE struct wump_perl_task *
 S_wump_task_context(pTHX)
 {
-    if (!S_wump_context_seen(aTHX)) return NULL;
 #if defined(__x86_64__) && defined(__ELF__)
+    extern __thread struct wump_perl_task *Perl_wump_task_tls __attribute__((tls_model("initial-exec")));
     struct wump_perl_task *task;
     UV offset;
-    /* Only the module's TLS offset is invariant. Read through the current
-     * FS base every time; a cached native TLS address cannot survive an
-     * act migrating inside an allocating or callback-capable C frame. */
+    /* The task belongs to this invocation, including across migration.
+     * The memory operand tells the compiler which writes invalidate that
+     * value, so adjacent fields can share one selection. Only use the
+     * invariant ELF offset in the instruction: never retain a computed
+     * thread address. Executor-owned pools still require fresh loads. */
     __asm__("movq Perl_wump_task_tls@gottpoff(%%rip), %0" : "=r" (offset));
-    __asm__ volatile("movq %%fs:(%1), %0" : "=r" (task) : "r" (offset) : "memory");
+    __asm__("movq %%fs:(%1), %0" : "=r" (task) : "r" (offset), "m" (Perl_wump_task_tls));
     return task && task->interp == aTHX ? task : NULL;
 #else
+    if (!S_wump_context_seen(aTHX)) return NULL;
     return Perl_wump_task_current(aTHX);
 #endif
 }
@@ -329,8 +332,8 @@ S_wump_execution(pTHX_ struct wump_perl_task *task)
 C
 $vars .= read_file("$FindBin::Bin/core/wump_filter.h");
 for my $name (@vars) {
-	# Select once per field access. The selector reloads through the current
-	# executor's FS base even when inlined, including after act migration.
+	# The compiler may reuse the task across adjacent accesses. Any reload
+	# must use the current executor's FS base after migration.
 	$vars .= "PERL_STATIC_INLINE $types{$name} *\nS_wump_state_$name(pTHX)\n{\n"
 		. "    struct wump_perl_task *task = PL_wump_task;\n"
 		. "    return task && !task->main ? &task->I$name : &aTHX->I$name;\n}\n"
