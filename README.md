@@ -84,6 +84,12 @@ jobs, HTTP/WebSocket progress and shutdown on one/four slots.
 
 ## Performance matrix
 
+The [direct Perl comparison](docs/PERL-COMPARISON.md) measures the dashboard
+analyzer with fresh and reused workers. Four-slot Wump beat sequential
+Perl on the 20-pass batch. Both stock worker pools finished in less than
+half the time on reuse. Run `make bench-analysis-check` with the matched
+stock interpreter to check all three controls.
+
 The matrix requires Go 1.21 or later. Go is a reference point. Progress is
 measured against previous Wump captures, without requiring a fixed Go speed
 ratio. The matrix covers ordinary operations

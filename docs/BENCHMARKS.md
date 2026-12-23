@@ -3,8 +3,23 @@
 Commands run from the repository root. The [current matrix](../bench/operation-matrix-current.md),
 [raw observations](../bench/operation-matrix-current.json),
 [default regression check](../bench/operation-matrix-check.txt) and
-[provenance record](../bench/operation-matrix-machine.json) describe the latest
-measured source. Superseded captures and checkpoint narratives live in Git.
+[provenance record](../bench/operation-matrix-machine.json) describe the
+retained regression checkpoint. See the [direct Perl comparison](PERL-COMPARISON.md)
+for the newer measurements against stock Perl, forks and ithreads.
+
+## Dashboard analysis
+
+```sh
+make bench-analysis-test STOCK_PERL=/absolute/path/to/stock/perl
+make bench-analysis STOCK_PERL=/absolute/path/to/stock/perl
+make bench-analysis-check STOCK_PERL=/absolute/path/to/stock/perl
+```
+
+The test verifies the workload and the comparison logic. The other two
+targets each run a fresh comparison. The check also requires lower Wump
+medians than all three stock controls for the first batch, the reused
+batch and the whole process. Run the [driver](../bench/analysis.pl)
+directly for JSON output without Make's build log.
 
 ## Three optimization lanes
 
