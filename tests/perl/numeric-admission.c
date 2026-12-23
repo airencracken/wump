@@ -101,6 +101,10 @@ static void registry_paths(pTHX) {
 		CHECK(Perl_wump_readable(aTHX_ published));
 		Perl_wump_publish(aTHX_ published);
 		CHECK(!i || (!locks && "warmed classification and claims should bypass the mutex"));
+		struct wump_borrow *capture = Perl_wump_capture_begin(aTHX_ published);
+		CHECK(capture);
+		Perl_wump_capture_end(aTHX_ capture);
+		CHECK(!i || (!locks && "warmed pin accounting should bypass the mutex"));
 	}
 	struct wump_shared *claim = Perl_wump_read_begin(aTHX_ published);
 	CHECK(claim);

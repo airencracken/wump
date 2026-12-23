@@ -64,6 +64,35 @@ static void *exercise(void *arg) {
 	CHECK(Perl_wump_is_shared(aTHX_ (SV *)f->hash));
 	LEAVE;
 	rendezvous(f);
+	/* Hold one short-lived capture per worker on the same head. Every
+	 * reader must become visible before admission ends and withdraw
+	 * exactly once, even when all readers release concurrently. */
+	ENTER;
+	SAVETMPS;
+	for (int pass = 0; pass < 32; pass++) {
+		struct wump_borrow *capture = Perl_wump_capture_begin(aTHX_ f->scalar);
+		CHECK(capture);
+		rendezvous(f);
+		if (!ctx->id) {
+			size_t pins, pending, nodes;
+			Perl_wump_memory_stats(aTHX_ &pins, &pending, &nodes);
+			CHECK(pins == workers && !pending);
+			bool busy = FALSE;
+			CHECK(!Perl_wump_mutation_try_begin(aTHX_ f->scalar, &busy) && busy);
+		}
+		rendezvous(f);
+		Perl_wump_capture_end(aTHX_ capture);
+		rendezvous(f);
+		if (!ctx->id) {
+			size_t pins, pending, nodes;
+			Perl_wump_memory_stats(aTHX_ &pins, &pending, &nodes);
+			CHECK(!pins && !pending);
+		}
+		rendezvous(f);
+	}
+	FREETMPS;
+	LEAVE;
+	rendezvous(f);
 	for (int pass = 0; pass < rounds; pass++) {
 		ENTER;
 		SAVETMPS;

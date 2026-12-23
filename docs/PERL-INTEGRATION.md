@@ -113,12 +113,12 @@ queuing on the writer mutex. Slots are allocated lazily, isolated on separate
 64-byte regions, and released when executor allocators merge. Registration
 allocation failure and recursive native metadata regions retain mutex admission.
 An executor returning to metadata writes unregisters its dormant slot, retaining
-the allocation for its next arithmetic burst. Two eligible operations without
-intervening metadata writes warm admission; isolated arithmetic keeps the mutex.
-Read-only registry probes, pin
-bookkeeping and completed mutation-claim releases use the registry mutex without
-stopping numeric readers; publication, writer admission and reclamation still
-close and drain the gate.
+the allocation for its next burst. Two eligible operations without
+intervening metadata writes warm admission. Registry classification,
+read claims and pin accounting can reuse the same announcement. Cold registry
+probes link inactive slots under the mutex without stopping other readers.
+Completed mutation claims still clear writer identity under the mutex.
+Publication, writer admission and reclamation close and drain the gate.
 No callbacks, allocation, metadata entry or scheduling occur between numeric
 admission and release.
 

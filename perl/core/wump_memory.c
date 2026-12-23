@@ -11,7 +11,8 @@ enum { WUMP_MEMORY_BUCKETS = 4096, WUMP_MEMORY_FILTER_SHIFT = 14,
 typedef struct wump_shared {
 	SV *value;
 	struct wump_mutation *guard;
-	unsigned state, borrows, current_borrows, depth;
+	unsigned state, depth;
+	_Atomic unsigned borrows, current_borrows;
 	UV generation;
 	_Atomic unsigned access;
 	const void *writer;
@@ -43,8 +44,8 @@ struct wump_memory {
 	_Atomic uint64_t published[WUMP_MEMORY_FILTER_WORDS];
 	wump_shared *buckets[WUMP_MEMORY_BUCKETS];
 	struct wump_retired *retired;
-	size_t nodes, pins;
-	_Atomic size_t pending;
+	size_t nodes;
+	_Atomic size_t pins, pending;
 	struct wump_parallel_xs *parallel_xs;
 };
 
@@ -82,10 +83,9 @@ static void wump_numeric_wait(_Atomic unsigned *flag) {
 	}
 }
 
-/* Registry-only probes and atomic reader-count updates need the mutex for
- * node lifetime/coherence, but never write an SV or publication metadata.
- * Numeric readers may run beside them; only actual metadata writers close
- * and drain the numeric gate. These scopes never allocate or call Perl. */
+/* The registry mutex stabilizes writer identities, list membership and
+ * cold read probes. Only metadata writers also drain the executor slots.
+ * These registry-only scopes never allocate or call Perl. */
 static void wump_registry_read_lock(pTHX) {
 	if (pthread_mutex_lock(&aTHX->Iwump_memory->mutex)) abort();
 }
@@ -251,6 +251,7 @@ void Perl_wump_memory_init(pTHX) {
 	if (!memory) croak("Wump: cannot allocate reclamation domain");
 	atomic_init(&memory->numeric_writer, 0);
 	atomic_init(&memory->pending, 0);
+	atomic_init(&memory->pins, 0);
 	for (size_t i = 0; i < WUMP_MEMORY_FILTER_WORDS; i++)
 		atomic_init(&memory->published[i], 0);
 	pthread_mutexattr_t attr;
@@ -325,6 +326,8 @@ static wump_shared *wump_memory_reserve(pTHX_ SV *value) {
 	if (!node) return NULL;
 	node->value = value;
 	atomic_init(&node->access, 0);
+	atomic_init(&node->borrows, 0);
+	atomic_init(&node->current_borrows, 0);
 	size_t bucket = wump_memory_bucket(value);
 	wump_memory_filter_mark(memory, value);
 	node->next = memory->buckets[bucket];
@@ -682,8 +685,8 @@ void Perl_wump_memory_collect(pTHX) {
 	if (!memory) return;
 	/* An empty queue needs no registry probe. Enqueue, requeue and detach
 	 * publish the count under the mutex; only this no-work observation is
-	 * lock-free. A last pin's release probes after its registry unlock, so
-	 * it observes earlier enqueues. A later retirement sees zero pins and
+	 * lock-free. A last pin's release probes after registry admission
+	 * ends, so it observes earlier enqueues. A later retirement sees zero pins and
 	 * drains directly, or leaves work for a later pin's collector. */
 	if (!atomic_load_explicit(&memory->pending, memory_order_acquire)) return;
 	/* Most temporary pins retire no storage. A registry-only observation
@@ -925,17 +928,20 @@ static SV *wump_borrow_release(pTHX_ wump_borrow *borrow) {
 	if (!borrow) return NULL;
 	if (borrow->active) {
 		borrow->active = FALSE;
-		wump_registry_read_lock(aTHX);
-		if (borrow->reading)
-			atomic_fetch_sub_explicit(&borrow->node->access, 1, memory_order_release);
-		assert(borrow->node->borrows && aTHX->Iwump_memory->pins);
-		borrow->node->borrows--;
-		if (borrow->generation == borrow->node->generation) {
-			assert(borrow->node->current_borrows);
-			borrow->node->current_borrows--;
+		/* Generation changes and retirement drain admitted readers.
+		 * The counters are atomic because pins on the same generation
+		 * can now arrive and depart concurrently. */
+		struct wump_numeric_reader *reader = wump_registry_enter(aTHX);
+		wump_shared *node = borrow->node;
+		if (borrow->reading) Perl_wump_read_end(aTHX_ node);
+		assert(node->borrows && aTHX->Iwump_memory->pins);
+		atomic_fetch_sub_explicit(&node->borrows, 1, memory_order_relaxed);
+		if (borrow->generation == node->generation) {
+			assert(node->current_borrows);
+			atomic_fetch_sub_explicit(&node->current_borrows, 1, memory_order_relaxed);
 		}
-		aTHX->Iwump_memory->pins--;
-		wump_registry_read_unlock(aTHX);
+		atomic_fetch_sub_explicit(&aTHX->Iwump_memory->pins, 1, memory_order_release);
+		wump_registry_leave(aTHX_ reader);
 		return borrow->owner;
 	}
 	return NULL;
@@ -975,18 +981,21 @@ static wump_borrow *wump_borrow_new(pTHX) {
 static wump_borrow *wump_borrow_start(pTHX_ SV *value) {
 	if (!value || !aTHX->Iwump_memory || !PL_curstackinfo || PL_phase == PERL_PHASE_DESTRUCT)
 		return NULL;
-	if (wump_memory_untracked(aTHX->Iwump_memory, value)) return NULL;
-	wump_registry_read_lock(aTHX);
-	wump_shared *node = wump_memory_find(aTHX->Iwump_memory, value);
-	bool shared = node && node->state == 2;
-	wump_registry_read_unlock(aTHX);
-	if (!shared) return NULL;
+	if (Perl_wump_memory_shared(aTHX_ value) != 1) return NULL;
+	/* Construct the unwind token outside admission. Re-select the
+	 * executor and recheck membership before retaining the owner. */
 	wump_borrow *borrow = wump_borrow_new(aTHX);
-	wump_registry_read_lock(aTHX);
+	struct wump_numeric_reader *reader;
+	wump_shared *node = wump_registry_lookup(aTHX_ value, &reader);
+	if (!node || node->state != 2) {
+		wump_registry_leave(aTHX_ reader);
+		return NULL;
+	}
 	unsigned access = atomic_load_explicit(&node->access, memory_order_acquire);
 	if (access & WUMP_WRITER) {
+		assert(!reader);
 		if (node->writer != wump_memory_actor(aTHX)) {
-			wump_registry_read_unlock(aTHX);
+			wump_registry_leave(aTHX_ reader);
 			croak("Wump: read overlaps mutation of a shared value");
 		}
 	} else {
@@ -997,19 +1006,17 @@ static wump_borrow *wump_borrow_start(pTHX_ SV *value) {
 	borrow->owner = SvREFCNT_inc(value);
 	borrow->generation = node->generation;
 	borrow->active = TRUE;
-	node->borrows++;
-	node->current_borrows++;
-	aTHX->Iwump_memory->pins++;
-	wump_registry_read_unlock(aTHX);
+	atomic_fetch_add_explicit(&node->borrows, 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&node->current_borrows, 1, memory_order_relaxed);
+	atomic_fetch_add_explicit(&aTHX->Iwump_memory->pins, 1, memory_order_release);
+	wump_registry_leave(aTHX_ reader);
 	return borrow;
 }
 
 static void wump_borrow_read_end(pTHX_ wump_borrow *borrow) {
 	if (!borrow || !borrow->reading) return;
-	wump_registry_read_lock(aTHX);
-	atomic_fetch_sub_explicit(&borrow->node->access, 1, memory_order_release);
+	Perl_wump_read_end(aTHX_ borrow->node);
 	borrow->reading = FALSE;
-	wump_registry_read_unlock(aTHX);
 }
 
 struct wump_borrow *Perl_wump_capture_begin(pTHX_ const SV *value) {

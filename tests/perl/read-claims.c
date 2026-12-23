@@ -52,7 +52,15 @@ static void *exercise(void *arg) {
 	struct wump_mutation *held = NULL;
 	if (!ctx->id) held = Perl_wump_mutation_begin(aTHX_ f->value);
 	rendezvous(f);
+	/* Exercise both cold and announced readers against the same writer.
+	 * Keep all mutation attempts behind the barrier until they finish. */
 	struct wump_shared *claim = NULL;
+	for (int i = 0; i < 4; i++) {
+		CHECK(Perl_wump_is_shared(aTHX_ f->value));
+		CHECK(Perl_wump_read_try_begin(aTHX_ f->value, &claim) == !ctx->id);
+		CHECK(!claim);
+	}
+	rendezvous(f);
 	if (ctx->id) {
 		CHECK(!Perl_wump_read_try_begin(aTHX_ f->value, &claim) && !claim);
 		bool busy = FALSE;

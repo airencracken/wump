@@ -231,6 +231,13 @@ completed graph proof. Graph walks must not invoke Perl callbacks. Known SV
 edges and flagged native payloads do not cover arbitrary XS pointers or custom
 regex-engine private storage.
 
+The registry address filter can rule out a registered head. A set bit
+requires a lookup. All heads mapping to the same bit share one bucket,
+including reservations made before magic installation and entries retained
+after rollback. Only final unlink under writer exclusion may clear the bit,
+after checking the remaining chain. Reusing a freed address does not carry
+forward the previous value's publication state.
+
 AV/HV element-overlay markers must be installed during initial publication,
 before declaring the aggregate shared. First localization cannot change a
 header already visible to raw native aggregate readers. Marker-aware plain
@@ -249,9 +256,17 @@ caches. Core scalar classification and that claim are one operation. A logical
 writer belongs to an act; another act must not pass it. A writer's own scalar
 conversion must still install its original cache where native Perl requires it.
 
-Enforcement: [claims](../perl/core/wump_memory.c#L483),
+Cold registry probes hold the mutex. Warm probes announce on the current
+executor and transfer protection to the logical reader count before leaving.
+A new writer must take the mutex and drain announced readers before checking
+that count. A departing writer may clear its identity under just the mutex.
+On seeing the writer bit, an announced reader withdraws before locking and
+repeats the lookup. It cannot use the old node or read the writer identity
+outside the mutex.
+
+Enforcement: [claims](../perl/core/wump_memory.c#L579),
 [core conversion](../perl/core/wump_reads.c#L28),
-[mutation](../perl/core/wump_memory.c#L735). Evidence:
+[mutation](../perl/core/wump_memory.c#L830). Evidence:
 [private/shared contracts](../tests/perl/owned.c),
 [read/write contention](../tests/perl/read-claims.c),
 [conversion behavior](../tests/perl/read-cache.c).
@@ -287,10 +302,10 @@ the reader before returning the original element, which the hash still owns.
 No key bytes or entry pointers escape. Misses, special values and published
 containers retain the existing lookup and lifetime rules.
 
-Enforcement: [metadata guard and scheduling check](../perl/core/wump_memory.c#L748),
-[callable snapshot](../perl/core/wump_memory.c#L394),
-[numeric admission](../perl/core/wump_memory.c#L435),
-[private hash lookup](../perl/core/wump_memory.c#L1113),
+Enforcement: [metadata guard and scheduling check](../perl/core/wump_memory.c#L810),
+[callable snapshot](../perl/core/wump_memory.c#L457),
+[numeric admission](../perl/core/wump_memory.c#L498),
+[private hash lookup](../perl/core/wump_memory.c#L1179),
 [callback snapshots](../perl/core/wump_reads.c#L57). Evidence:
 [native integration](../tests/perl/native-integration.t),
 [reader protocol and publication](../tests/perl/numeric-admission.c),
@@ -304,7 +319,7 @@ afterward. Retaining an RV and retaining the extracted referent are different
 lifetime obligations.
 
 Enforcement: [read snapshots](../perl/core/wump_reads.c#L82),
-[capture tokens](../perl/core/wump_memory.c#L883). Evidence:
+[capture tokens](../perl/core/wump_memory.c#L981). Evidence:
 [reads](../tests/perl/reads.t), [operands](../tests/perl/operands.t),
 [scalar referents](../tests/perl/scalar-references.t).
 
@@ -314,12 +329,20 @@ to a live borrower. Reclamation waits for the relevant domain's pins. This is
 the implemented conservative pin/retirement protocol, not the design's proposed
 general safe-point tracing collector. Long-lived pins can defer reclamation.
 
+A capture allocates its cleanup token outside admission and repeats the
+lookup before retaining the owner. Pin counters are atomic across readers.
+The storage generation can change only after writer admission, so an old
+pin cannot decrement the count for the new generation. The global pin count
+continues to cover all generations. The [native reclamation test](../tests/perl/reclamation.c)
+synchronizes eight captures, checks the exact live count and writer exclusion,
+then requires zero pins after simultaneous release.
+
 The pending-retirement count is atomic so an empty collector can return
 without a registry mutex. Queue insertion, exception requeue and detachment
 update it under the existing metadata mutex. A nonzero count grants no access
 to the list: collectors still check pins under registry exclusion and detach
 under writer exclusion, then destroy values outside the mutex. The last pin
-probes after releasing its registry lock; a later retirement either drains
+probes after leaving registry admission. A later retirement either drains
 directly with no pins or leaves work for a later pin. Clearing the count must
 precede callbacks, so a destructor's new queue cannot be erased afterward.
 The [native ownership fixture](../tests/perl/owned.c) verifies idle mutex counts
@@ -328,7 +351,7 @@ The [parallel retirement fixture](../tests/perl/retirement-parallel.t) retains
 512 borrowed array slots while acts clear their owners, then checks exact
 destruction and domain quiescence on one/four slots.
 
-Enforcement: [retirement](../perl/core/wump_memory.c#L588),
+Enforcement: [retirement](../perl/core/wump_memory.c#L683),
 [SV storage](../perl/core/wump_storage_sv.c),
 [AV storage](../perl/core/wump_storage_av.c), [HV storage](../perl/core/wump_storage_hv.c).
 Evidence: [memory tests](../tests/perl/memory.t), [reclamation](../tests/perl/reclamation.c).
