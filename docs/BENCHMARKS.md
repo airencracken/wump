@@ -170,6 +170,10 @@ perl bench/matrix-check.pl build/previous.json bench/operation-matrix-current.js
 
 ## Focused probes
 
+The [execution context and ownership experiments](REVIVAL.md) compare direct
+field access, private hash lookups and worker-local dashboard inputs. They
+use separate diagnostic builds and leave the tracked baseline intact.
+
 ```sh
 make perl-baseline-test
 make perl-perf-test STOCK_PERL=/absolute/path/to/stock/perl
