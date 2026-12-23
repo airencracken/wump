@@ -5,7 +5,9 @@ Commands run from the repository root. The [current matrix](../bench/operation-m
 [default regression check](../bench/operation-matrix-check.txt) and
 [provenance record](../bench/operation-matrix-machine.json) describe the
 retained regression checkpoint. See the [direct Perl comparison](PERL-COMPARISON.md)
-for the newer measurements against stock Perl, forks and ithreads.
+for the initial measurement against stock Perl, forks and ithreads.
+The [interpreter follow-up](PERL-HOT-PATH.md) includes paired measurements
+of the original and optimized builds.
 
 ## Dashboard analysis
 
