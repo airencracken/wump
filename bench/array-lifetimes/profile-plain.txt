@@ -1,0 +1,45 @@
+# To display the perf.data header info, please use --header/--header-only options.
+#
+#
+# Total Lost Samples: 0
+#
+# Samples: 7K of event 'cycles:u'
+# Event count (approx.): 3800929203
+#
+# Overhead  Command  Shared Object         Symbol
+# ........  .......  ....................  ..........................................
+#
+    36.41%  perl     perl                  [.] Perl_wump_plain_runops
+     9.32%  perl     perl                  [.] Perl_sv_clear
+     7.20%  perl     perl                  [.] Perl_wump_root_pp_multideref
+     5.00%  perl     perl                  [.] Perl_av_make
+     4.64%  perl     perl                  [.] Perl_newSV_type
+     4.23%  perl     perl                  [.] Perl_sv_free2
+     3.51%  perl     perl                  [.] Perl_wump_readable
+     3.21%  perl     perl                  [.] Perl_leave_scope
+     2.50%  perl     perl                  [.] wump_memory_impl_sv_setsv_flags
+     2.45%  perl     perl                  [.] Perl_wump_publish_store
+     2.38%  perl     perl                  [.] Perl_wump_root_pp_anonlist
+     2.05%  perl     perl                  [.] Perl_wump_root_pp_aelem
+     1.37%  perl     libc.so.6             [.] malloc
+     1.30%  perl     perl                  [.] Perl_save_clearsv
+     1.30%  perl     perl                  [.] wump_memory_impl_av_fetch
+     1.29%  perl     perl                  [.] Perl_wump_root_pp_padsv_store
+     1.26%  perl     perl                  [.] Perl_free_tmps
+     1.22%  perl     perl                  [.] Perl_wump_root_pp_sassign
+     1.14%  perl     perl                  [.] Perl_sv_setsv_flags
+     1.00%  perl     perl                  [.] Perl_wump_root_pp_padav
+     0.79%  perl     perl                  [.] Perl_sv_unref_flags
+     0.61%  perl     libc.so.6             [.] cfree
+     0.51%  perl     perl                  [.] Perl_sv_2mortal
+     0.51%  perl     perl                  [.] wump_memory_impl_sv_force_normal_flags
+     0.37%  perl     perl                  [.] Perl_wump_av_slot
+     0.37%  perl     perl                  [.] Perl_safesysmalloc
+     0.36%  perl     perl                  [.] Perl_sv_force_normal_flags
+     0.35%  perl     perl                  [.] wump_element_has
+     0.35%  perl     perl                  [.] Perl_av_fetch
+
+
+#
+# (Tip: To show information about system the samples were collected on use perf report --header)
+#

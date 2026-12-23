@@ -150,6 +150,9 @@ is to separate allocation, copying, indexing and retirement in that loop
 and measure each against stock. A test for first publication has to cover
 native code publishing a value before any task starts.
 
+The [array lifetime study](ARRAY-LIFETIMES.md) follows up on this
+experiment with separate timings and native publication tests.
+
 ### Verification
 
 A fresh build and a cached build produced identical generated opcode

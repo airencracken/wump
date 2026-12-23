@@ -94,6 +94,11 @@ but forks and ithreads still take about half as long as Wump. Run
 `make bench-analysis-check` with the matched stock interpreter to check
 all three controls.
 
+The [array lifetime study](docs/ARRAY-LIFETIMES.md) measures creation,
+reference copies, reads and release. With four workers on the larger array
+workload, whole-process time fell from 224 to 151 ms. Sequential Perl took
+165 ms, forks 70 ms and ithreads 83 ms.
+
 The matrix requires Go 1.21 or later. Go is a reference point. Progress is
 measured against previous Wump captures, without requiring a fixed Go speed
 ratio. The matrix covers ordinary operations
