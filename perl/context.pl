@@ -103,4 +103,37 @@ sub apply_execution {
 		write_file($file, "$text\n$include");
 	}
 }
+
+# These native frames stay with their act through callbacks and migration.
+# Retain the execution base only. Stack storage, allocator and registry
+# reader slots must still be reloaded after a call.
+sub apply_native_frames {
+	my ($source) = @_;
+	my $enter = "    struct wump_execution * const wump_frame = S_wump_execution(aTHX_ PL_wump_task);\n";
+	my $leave = '';
+	for my $name (@direct) {
+		$enter .= "#pragma push_macro(\"PL_$name\")\n#undef PL_$name\n#define PL_$name (wump_frame->I$name)\n";
+		$leave .= "#pragma pop_macro(\"PL_$name\")\n";
+	}
+	write_file("$source/wump_frame_enter.h", $enter);
+	write_file("$source/wump_frame_leave.h", $leave);
+	for my $spec (
+		['regexec', qw(S_regcppush S_regcppop S_regmatch Perl_regexec_flags S_regtry)],
+		['scope', qw(Perl_leave_scope Perl_free_tmps)],
+		['util', qw(Perl_ckwarn Perl_ckwarn_d)],
+		['pp_hot', 'PP(pp_match)'],
+		['pp', 'PP_wrapped(pp_fc, 1, 0)'],
+	) {
+		my ($unit, @functions) = @$spec;
+		my $file = "$source/$unit.c";
+		my $text = read_file($file);
+		$text =~ s/^#include "wump_frame_(?:enter|leave)\.h"\n//mg;
+		for my $name (@functions) {
+			my $signature = $name =~ /^PP/ ? qr/\Q$name\E/ : qr/\Q$name\E\(pTHX/;
+			$text =~ s{(^$signature[^\{]*?^\{\n)(.*?)(^\}\n)}{$1#include "wump_frame_enter.h"\n$2#include "wump_frame_leave.h"\n$3}ms
+				or die "missing native frame $name\n";
+		}
+		write_file($file, $text);
+	}
+}
 1;

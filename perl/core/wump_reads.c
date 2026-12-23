@@ -26,6 +26,7 @@ static bool wump_readable_raw(pTHX_ const SV *value, bool classified) {
 }
 
 bool Perl_wump_readable(pTHX_ const SV *value) {
+	if (S_wump_unregistered(aTHX_ value)) return FALSE;
 	struct wump_shared *claim;
 	bool shared = Perl_wump_scalar_read_begin(aTHX_ value, &claim);
 	/* A registered shared value with no reader claim belongs to this act's

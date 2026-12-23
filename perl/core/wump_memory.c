@@ -5,9 +5,7 @@
 #include <pthread.h>
 #include <sched.h>
 
-enum { WUMP_MEMORY_BUCKETS = 4096, WUMP_MEMORY_FILTER_SHIFT = 14,
-	WUMP_MEMORY_FILTER_WORDS = 1 << WUMP_MEMORY_FILTER_SHIFT,
-	WUMP_WRITER = 0x80000000U };
+enum { WUMP_MEMORY_BUCKETS = 4096, WUMP_WRITER = 0x80000000U };
 typedef struct wump_shared {
 	SV *value;
 	struct wump_mutation *guard;
@@ -32,6 +30,7 @@ struct wump_numeric_reader {
 };
 
 struct wump_memory {
+	struct wump_filter filter;
 	pthread_mutex_t mutex;
 	unsigned write_depth, numeric_epoch;
 	bool numeric_gated;
@@ -41,7 +40,6 @@ struct wump_memory {
 	char numeric_gate_before[64];
 	_Atomic unsigned numeric_writer;
 	char numeric_gate_after[64];
-	_Atomic uint64_t published[WUMP_MEMORY_FILTER_WORDS];
 	wump_shared *buckets[WUMP_MEMORY_BUCKETS];
 	struct wump_retired *retired;
 	size_t nodes;
@@ -170,11 +168,6 @@ static const void *wump_memory_actor(pTHX) {
 /* The upper product bits mix arena addresses as well as offsets. A
  * published bit identifies one bucket, so deletion only needs to check
  * that chain for collisions. All changes take the metadata writer lock. */
-static UV wump_memory_index(const SV *value) {
-	uint64_t product = (PTR2UV(value) >> 3) * UINT64_C(0x9e3779b97f4a7c15);
-	return product >> (64 - WUMP_MEMORY_FILTER_SHIFT - 6);
-}
-
 static size_t wump_memory_bucket(const SV *value) {
 	return wump_memory_index(value) & (WUMP_MEMORY_BUCKETS - 1);
 }
@@ -187,25 +180,16 @@ static wump_shared *wump_memory_find(struct wump_memory *memory, const SV *value
 
 static void wump_memory_filter_mark(struct wump_memory *memory, const SV *value) {
 	UV index = wump_memory_index(value);
-	atomic_fetch_or_explicit(&memory->published[index >> 6],
-		UINT64_C(1) << (index & 63), memory_order_release);
+	__atomic_fetch_or(&memory->filter.published[index >> 6],
+		UINT64_C(1) << (index & 63), __ATOMIC_RELEASE);
 }
 
 static void wump_memory_filter_remove(struct wump_memory *memory, const SV *value) {
 	UV index = wump_memory_index(value);
 	for (wump_shared *node = memory->buckets[wump_memory_bucket(value)]; node; node = node->next)
 		if (wump_memory_index(node->value) == index) return;
-	atomic_fetch_and_explicit(&memory->published[index >> 6],
-		~(UINT64_C(1) << (index & 63)), memory_order_release);
-}
-
-static bool wump_memory_untracked(struct wump_memory *memory, const SV *value) {
-	/* Only final unlink can clear the last occupant. A positive probe
-	 * always goes through the authoritative registry. This says nothing
-	 * about implicit shared globals, stashes or native class caches. */
-	UV index = wump_memory_index(value);
-	uint64_t word = atomic_load_explicit(&memory->published[index >> 6], memory_order_acquire);
-	return !(word & (UINT64_C(1) << (index & 63)));
+	__atomic_fetch_and(&memory->filter.published[index >> 6],
+		~(UINT64_C(1) << (index & 63)), __ATOMIC_RELEASE);
 }
 
 static void wump_memory_write_lock(pTHX_ bool numeric) {
@@ -252,8 +236,6 @@ void Perl_wump_memory_init(pTHX) {
 	atomic_init(&memory->numeric_writer, 0);
 	atomic_init(&memory->pending, 0);
 	atomic_init(&memory->pins, 0);
-	for (size_t i = 0; i < WUMP_MEMORY_FILTER_WORDS; i++)
-		atomic_init(&memory->published[i], 0);
 	pthread_mutexattr_t attr;
 	int result = pthread_mutexattr_init(&attr);
 	if (!result) {

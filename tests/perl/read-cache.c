@@ -1,6 +1,50 @@
 #include "read-cases.h"
 #include "hash-iteration.h"
 
+#ifdef WUMP_ACCESS_PROBE
+static SV *watched;
+static unsigned captures, mutations;
+START_EXTERN_C
+char *__real_Perl_wump_pv(pTHX_ SV *, STRLEN *, U32);
+char *__real_Perl_wump_pv_encoded(pTHX_ SV *, STRLEN *, U32, int, bool);
+struct wump_mutation *__real_Perl_wump_mutation_begin(pTHX_ SV *);
+char *__wrap_Perl_wump_pv(pTHX_ SV *sv, STRLEN *len, U32 flags) {
+	if (sv == watched) captures++;
+	return __real_Perl_wump_pv(aTHX_ sv, len, flags);
+}
+char *__wrap_Perl_wump_pv_encoded(pTHX_ SV *sv, STRLEN *len, U32 flags, int kind, bool nullable) {
+	if (sv == watched) captures++;
+	return __real_Perl_wump_pv_encoded(aTHX_ sv, len, flags, kind, nullable);
+}
+struct wump_mutation *__wrap_Perl_wump_mutation_begin(pTHX_ SV *sv) {
+	if (sv == watched) mutations++;
+	return __real_Perl_wump_mutation_begin(aTHX_ sv);
+}
+END_EXTERN_C
+
+static void access_paths(pTHX) {
+	SV *values[] = {newSV(0), NULL};
+	watched = values[0];
+	captures = mutations = 0;
+	sv_setpvn(watched, "abc", 3);
+	STRLEN length;
+	int i = 0;
+	const char *pv = SvPV_const(values[i++], length);
+	CHECK(i == 1 && length == 3 && memEQ(pv, "abc", 3));
+	CHECK(!captures && !mutations);
+	Perl_wump_publish(aTHX_ watched);
+	captures = mutations = 0;
+	pv = SvPVbyte(watched, length);
+	CHECK(captures && length == 3 && memEQ(pv, "abc", 3));
+	/* The outstanding pointer must keep the old bytes through a write. */
+	sv_setpvn(watched, "new", 3);
+	CHECK(mutations && memEQ(pv, "abc", 3));
+	CHECK(strEQ(SvPV_nolen(watched), "new"));
+	watched = NULL;
+	SvREFCNT_dec(values[0]);
+}
+#endif
+
 /* Private constructor: inversion lists use the PV layout but are native
  * regex data, and copying them must preserve their inversion-list type. */
 START_EXTERN_C
@@ -19,6 +63,20 @@ int main(int argc, char **argv, char **env) {
 	CHECK(SvTYPE(native_copy) == SVt_INVLIST);
 	SvREFCNT_dec(native_copy);
 	SvREFCNT_dec(native);
+#ifdef WUMP_ACCESS_PROBE
+	/* Start with an empty registry. Colliding probes are allowed to take
+	 * the slow path after other tests have published values. */
+	struct wump_perl_task probe = {0};
+	probe.interp = aTHX;
+	probe.main = 1;
+	Perl_wump_task_activate(aTHX_ &probe);
+	ENTER;
+	SAVETMPS;
+	access_paths(aTHX);
+	FREETMPS;
+	LEAVE;
+	Perl_wump_task_activate(aTHX_ NULL);
+#endif
 	read_case tests[read_cases];
 	SV *alias;
 	build_cases(aTHX_ tests, &alias);

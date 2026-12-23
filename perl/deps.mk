@@ -12,3 +12,4 @@ $(MINIPERL_EXE) $(LIBPERL) lib/buildcustomize.pl: wump_plain_ops$(OBJ_EXT) wump_
 regcomp$(OBJ_EXT): wump_regex_roots.c
 pp_hot$(OBJ_EXT): wump_exec_pp_hot.h
 pp$(OBJ_EXT): wump_exec_pp.h
+regexec$(OBJ_EXT) scope$(OBJ_EXT) util$(OBJ_EXT) pp_hot$(OBJ_EXT) pp$(OBJ_EXT): wump_frame_enter.h wump_frame_leave.h

@@ -3,7 +3,14 @@ sub memory_guard {
 	$prefix //= 'Perl_';
 	my $text = read_file("$source/$file");
 	my $marker = "/* Wump mutation wrapper: $name */";
-	return if index($text, $marker) >= 0;
+	my $existing = index($text, $marker);
+	# Unregistered destinations would get a NULL guard. Retain the whole
+	# patched native body, including source checks and callbacks. Numeric
+	# setters have their own entry path in ordinary.pl.
+	my $direct = $file =~ /^(?:sv|av|hv)\.c$/ && !$metadata && !defined($second)
+		&& $name !~ /^(?:sv_chop|sv_set[inu]v)$/;
+	return if $existing >= 0 && !$direct;
+	pos($text) = $existing if $existing >= 0;
 	$text =~ /^(\Q$prefix$name\E\([^;]*?\))\n\{/mg or die "$file: missing $name\n";
 	my $signature = $1;
 	my $start = $-[1];
@@ -20,6 +27,19 @@ sub memory_guard {
 	$begin = 'Perl_wump_metadata_begin(aTHX)' if $metadata;
 	$begin = "($condition) ? $begin : NULL" if defined $condition;
 	my $call = "wump_memory_impl_$name(aTHX_ " . join(', ', @args) . ')';
+	my $early = '';
+	if ($direct) {
+		my $fast = $type eq 'void' ? "$call;\n        return;" : "return $call;";
+		$early = "    if (!S_wump_context_seen(aTHX) || S_wump_unregistered(aTHX_ (SV *)$value)) {\n        $fast\n    }\n";
+		# Upgrade previously generated wrappers in a cached source tree.
+		if ($existing >= 0) {
+			my $open = index($text, "\n{\n", $start) + 3;
+			return if substr($text, $open, length($early)) eq $early;
+			substr($text, $open, 0, $early);
+			write_file("$source/$file", $text);
+			return;
+		}
+	}
 	my $invoke = $type eq 'void' ? "$call;" : "$type result = $call;";
 	my $return = $type eq 'void' ? '' : "\n    return result;";
 	my $extra = defined($second) ? "    SV *second = $second;\n"
@@ -27,7 +47,7 @@ sub memory_guard {
 	my $release = defined($second) ? "    Perl_wump_mutation_end(aTHX_ other);\n" : '';
 	my $storage = $prefix eq 'S_' ? 'STATIC ' : '';
 	$body = "#define $prefix$name wump_memory_impl_$name\n$body#undef $prefix$name\n\n"
-		. "$marker\n$storage$type\n$signature\n{\n    struct wump_mutation *guard = $begin;\n$extra    $invoke\n$release    Perl_wump_mutation_end(aTHX_ guard);$return\n}\n";
+		. "$marker\n$storage$type\n$signature\n{\n$early    struct wump_mutation *guard = $begin;\n$extra    $invoke\n$release    Perl_wump_mutation_end(aTHX_ guard);$return\n}\n";
 	substr($text, $start, $end - $start, $body);
 	write_file("$source/$file", $text);
 }
@@ -165,11 +185,11 @@ C
 	# remains a writer API. Explicit byte/UTF-8 conversions retain snapshots.
 	my $header = read_file("$source/sv.h");
 	my @macros = (
-		['SvPV_flags(sv, len, flags)', 'Perl_wump_pv(aTHX_ (sv), &(len), (flags))'],
-		['SvPV_flags_const(sv, len, flags)', '((const char *)Perl_wump_pv(aTHX_ (sv), &(len), (flags) | SV_CONST_RETURN))'],
-		['SvPV_flags_const_nolen(sv, flags)', '((const char *)Perl_wump_pv(aTHX_ (sv), NULL, (flags) | SV_CONST_RETURN))'],
-		['SvPV_nolen(sv)', 'Perl_wump_pv(aTHX_ (sv), NULL, SV_GMAGIC)'],
-		['SvPV_nomg_nolen(sv)', 'Perl_wump_pv(aTHX_ (sv), NULL, 0)'],
+		['SvPV_flags(sv, len, flags)', 'S_wump_pv(aTHX_ (sv), &(len), (flags), 0, FALSE)'],
+		['SvPV_flags_const(sv, len, flags)', '((const char *)S_wump_pv(aTHX_ (sv), &(len), (flags) | SV_CONST_RETURN, 0, FALSE))'],
+		['SvPV_flags_const_nolen(sv, flags)', '((const char *)S_wump_pv(aTHX_ (sv), NULL, (flags) | SV_CONST_RETURN, 0, FALSE))'],
+		['SvPV_nolen(sv)', 'S_wump_pv(aTHX_ (sv), NULL, SV_GMAGIC, 0, FALSE)'],
+		['SvPV_nomg_nolen(sv)', 'S_wump_pv(aTHX_ (sv), NULL, 0, 0, FALSE)'],
 	);
 	for my $encoding (['byte', 1], ['utf8', 2]) {
 		my ($name, $kind) = @$encoding;
@@ -178,7 +198,7 @@ C
 			my $flags = $form =~ /nomg/ ? '0' : 'SV_GMAGIC';
 			my $null = $form =~ /or_null/ ? 'TRUE' : 'FALSE';
 			my $macro = "SvPV$name$form(sv" . ($length eq 'NULL' ? ')' : ', len)');
-			push @macros, [$macro, "Perl_wump_pv_encoded(aTHX_ (sv), $length, $flags, $kind, $null)"];
+			push @macros, [$macro, "S_wump_pv(aTHX_ (sv), $length, $flags, $kind, $null)"];
 		}
 	}
 	for my $spec (@macros) {

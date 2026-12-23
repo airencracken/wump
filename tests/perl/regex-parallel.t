@@ -5,6 +5,45 @@ use Test::More;
 use lib 'tests/perl/lib';
 use WumpTest ();
 
+for my $slots (1, 4) {
+	local $ENV{WUMPPROCS} = $slots;
+	WumpTest::check_program(q{
+		use Wump;
+		{ package FoldSubject;
+			sub TIESCALAR ($class, $id) { bless {id => $id}, $class }
+			sub FETCH ($self) {
+				my @padding = (1) x 8192;
+				"nested-$self->{id}" =~ /nested-(\d+)/ or die "nested match\n";
+				Wump::yield();
+				die "nested capture changed\n" unless $1 == $self->{id};
+				return "Stra\x{df}e-$1";
+			}
+		}
+		my $out = chan(8);
+		for my $id (1..8) {
+			act {
+				tie my $value, 'FoldSubject', $id;
+				for (1..12) {
+					"outer-$id" =~ /outer-(\d+)/ or die "outer match\n";
+					my $folded = fc $value;
+					die "wrong fold\n" unless $folded eq "strasse-$id";
+					eval {
+						$folded =~ /(strasse)-(\d+)/ or die "folded match\n";
+						Wump::yield();
+						die "inner-$2\n";
+					};
+					die "unwind lost state\n" unless $@ eq "inner-$id\n" && $1 eq "$id";
+				}
+				$out->send($id);
+			};
+		}
+		my @ids = sort { $a <=> $b } map { scalar $out->recv } 1..8;
+		die "missing worker\n" unless "@ids" eq "1 2 3 4 5 6 7 8";
+		print "nested captures and case folding survived callbacks\n";
+	}, 0, qr/\Anested captures and case folding survived callbacks\n\z/,
+		"case fold and match frames survive stack growth, yield and unwind on $slots slots");
+}
+
 for my $slots (1, 2, 4) {
 	local $ENV{WUMPPROCS} = $slots;
 	WumpTest::check_program(q{
