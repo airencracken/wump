@@ -479,7 +479,7 @@ static bool wump_numeric_source(pTHX_ SV *value) {
 
 /* Called only with the numeric announcement or metadata lock held. Check
  * every opcode separately, even if it aliases the preceding result. */
-static bool wump_numeric_eligible(pTHX_ OPCODE operation, SV *target, SV **stack, SV *previous) {
+__attribute__((always_inline)) static inline bool wump_numeric_eligible(pTHX_ OPCODE operation, SV *target, SV **stack, SV *previous) {
 	wump_shared *node = wump_memory_untracked(aTHX->Iwump_memory, target)
 		? NULL : wump_memory_find(aTHX->Iwump_memory, target);
 	/* These private layouts already have IV storage and need no allocation,
@@ -511,14 +511,9 @@ static bool wump_numeric_eligible(pTHX_ OPCODE operation, SV *target, SV **stack
 }
 #endif
 
-bool Perl_wump_numeric_enter(pTHX_ SV *target) {
+__attribute__((always_inline)) static inline bool wump_numeric_enter(pTHX_ struct wump_perl_task *task, struct wump_execution *execution, SV *target) {
 #if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK)
-	struct wump_perl_task *task = PL_wump_task;
-	if (!task || !target || !aTHX->Iwump_memory) return FALSE;
-	/* Admission cannot invoke Perl or suspend. Select this C invocation's
-	 * act-owned fields once, rather than repeatedly re-entering TLS getters.
-	 * The main act uses the interpreter's root fields, as the accessors do. */
-	struct wump_execution *execution = S_wump_execution(aTHX_ task);
+	if (!target || !aTHX->Iwump_memory) return FALSE;
 	if (!execution->Icurstackinfo
 		|| (task->main ? aTHX->Iphase : task->Iphase) == PERL_PHASE_DESTRUCT || TAINT_get
 		|| (PL_signals & PERL_SIGNALS_UNSAFE_FLAG)) return FALSE;
@@ -545,8 +540,15 @@ fallback:
 	wump_short_read_leave(aTHX_ reader);
 #else
 	PERL_UNUSED_ARG(target);
+	PERL_UNUSED_ARG(task);
+	PERL_UNUSED_ARG(execution);
 #endif
 	return FALSE;
+}
+
+bool Perl_wump_numeric_enter(pTHX_ SV *target) {
+	struct wump_perl_task *task = PL_wump_task;
+	return task && wump_numeric_enter(aTHX_ task, S_wump_execution(aTHX_ task), target);
 }
 
 static inline void wump_numeric_leave(pTHX_ struct wump_perl_task *task) {
@@ -561,6 +563,9 @@ void Perl_wump_numeric_leave(pTHX) {
 	wump_numeric_leave(aTHX_ PL_wump_task);
 }
 
+#if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK) && !defined(USE_DTRACE) \
+	&& !defined(DEBUGGING) && !defined(STRESS_REALLOC)
+#define WUMP_NUMERIC_CHAIN
 /* Leave the larger multideref checks off the integer-only path. */
 __attribute__((noinline)) static SV *wump_numeric_array(pTHX_ struct wump_execution *execution, OP *op) {
 	UNOP_AUX_item *items = cUNOP_AUXx(op)->op_aux;
@@ -568,16 +573,26 @@ __attribute__((noinline)) static SV *wump_numeric_array(pTHX_ struct wump_execut
 	if (slot) execution->Imultideref_pc = items;
 	return slot;
 }
+#endif
 
 /* Only the active dispatcher may share admission across opcodes.
  * Charge each extra op against the current checkpoint budget. Leave
  * one tick for the dispatcher to account for the first op. No stack
  * extension, callbacks, dynamic ppaddr or scheduling while admitted. */
-OP *Perl_wump_numeric_finish(pTHX_ struct wump_perl_task *task, struct wump_execution *execution, OP *op, unsigned *ticks) {
-#if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK) && !defined(USE_DTRACE) \
-	&& !defined(DEBUGGING) && !defined(STRESS_REALLOC)
+bool Perl_wump_numeric_run(pTHX_ struct wump_perl_task *task, struct wump_execution *execution,
+	SV *target, unsigned *ticks) {
+	if (!wump_numeric_enter(aTHX_ task, execution, target)) return FALSE;
+	OP *op = execution->Iop;
 	SV **sp = execution->Istack_sp;
-	SV *previous = *sp;
+	/* Read both inputs before writing a potentially aliased result. */
+	IV lhs = SvIVX(sp[-1]), rhs = SvIVX(sp[0]);
+	IV result = op->op_type == OP_ADD ? lhs + rhs : lhs % rhs;
+	(void)SvIOK_only(target);
+	SvIV_set(target, result);
+	*--sp = target;
+	op = op->op_next;
+#ifdef WUMP_NUMERIC_CHAIN
+	SV *previous = target;
 	unsigned budget = *ticks - 1;
 	if (budget > 12) budget = 12;
 	unsigned count = 0;
@@ -596,23 +611,24 @@ OP *Perl_wump_numeric_finish(pTHX_ struct wump_perl_task *task, struct wump_exec
 			*++sp = slot;
 		} else if ((op->op_type == OP_ADD && op->op_ppaddr == Perl_pp_add)
 			|| (op->op_type == OP_MODULO && op->op_ppaddr == Perl_pp_modulo)) {
-			SV *target = (op->op_flags & OPf_STACKED) ? sp[-1] : execution->Icurpad[op->op_targ];
+			target = (op->op_flags & OPf_STACKED) ? sp[-1] : execution->Icurpad[op->op_targ];
 			if (!target || !wump_numeric_eligible(aTHX_ op->op_type, target, sp, previous)) break;
-			IV lhs = SvIVX(sp[-1]), rhs = SvIVX(sp[0]);
-			IV result = op->op_type == OP_ADD ? lhs + rhs : lhs % rhs;
+			lhs = SvIVX(sp[-1]);
+			rhs = SvIVX(sp[0]);
+			result = op->op_type == OP_ADD ? lhs + rhs : lhs % rhs;
 			(void)SvIOK_only(target);
 			SvIV_set(target, result);
 			*--sp = previous = target;
 		} else break;
 	}
-	execution->Istack_sp = sp;
 	*ticks -= count;
 #else
-	PERL_UNUSED_ARG(execution);
 	PERL_UNUSED_ARG(ticks);
 #endif
+	execution->Istack_sp = sp;
+	execution->Iop = op;
 	wump_numeric_leave(aTHX_ task);
-	return op;
+	return TRUE;
 }
 
 void Perl_wump_memory_check(pTHX_ const SV *value) {

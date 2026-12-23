@@ -25,7 +25,7 @@ static inline SV *S_wump_active_scalar(pTHX_ GV *gv) {
 
 OP *Perl_wump_read_impl_add(pTHX);
 OP *Perl_wump_read_impl_modulo(pTHX);
-OP *Perl_wump_numeric_finish(pTHX_ struct wump_perl_task *task, struct wump_execution *execution, OP *op, unsigned *ticks);
+bool Perl_wump_numeric_run(pTHX_ struct wump_perl_task *task, struct wump_execution *execution, SV *target, unsigned *ticks);
 
 /* Header inline helpers retain dynamic context selection. Only the opcode
  * bodies and their dispatcher use the act owned by this C invocation. */
@@ -58,7 +58,7 @@ C
 		if ($name eq 'add' || $name eq 'modulo') {
 			$body =~ s/struct wump_execution \*execution\)/struct wump_execution *execution, unsigned *ticks)/
 				or die "missing active numeric signature $name\n";
-			$body =~ s/OP \*next = NORMAL;\n        Perl_wump_numeric_leave\(aTHX\);\n        return next;/return Perl_wump_numeric_finish(aTHX_ wump_task, execution, NORMAL, ticks);/
+			$body =~ s{^    if \(Perl_wump_numeric_enter\(aTHX_ target\)\) \{\n.*?^    \}\n}{    if (Perl_wump_numeric_run(aTHX_ wump_task, execution, target, ticks)) return PL_op;\n}ms
 				or die "missing active numeric exit $name\n";
 		}
 		$active .= "\n$body";

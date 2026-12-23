@@ -22,6 +22,14 @@ void __wrap_Perl_wump_checkpoint(pTHX) {
 	}
 	__real_Perl_wump_checkpoint(aTHX);
 }
+/* Count both the active dispatch entry and the single-op entry used
+ * when the replacement hook calls the public Perl opcode directly. */
+extern bool __real_Perl_wump_numeric_run(pTHX_ struct wump_perl_task *, struct wump_execution *, SV *, unsigned *);
+bool __wrap_Perl_wump_numeric_run(pTHX_ struct wump_perl_task *task, struct wump_execution *execution,
+	SV *target, unsigned *ticks) {
+	admissions++;
+	return __real_Perl_wump_numeric_run(aTHX_ task, execution, target, ticks);
+}
 extern bool __real_Perl_wump_numeric_enter(pTHX_ SV *);
 bool __wrap_Perl_wump_numeric_enter(pTHX_ SV *target) {
 	admissions++;

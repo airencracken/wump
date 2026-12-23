@@ -9,7 +9,7 @@ my $target = "$build/numeric-admission";
 my @command = (shellwords($Config{cc}), shellwords($Config{ccflags}), '-O2', '-g', '-pthread',
 	"-I$source", 'tests/perl/numeric-admission.c', "$source/libperl.a",
 	'-Wl,--wrap=pthread_mutex_lock', '-Wl,--wrap=posix_memalign',
-	'-Wl,--wrap=Perl_wump_numeric_enter', '-Wl,--wrap=Perl_wump_checkpoint',
+	'-Wl,--wrap=Perl_wump_numeric_enter', '-Wl,--wrap=Perl_wump_numeric_run', '-Wl,--wrap=Perl_wump_checkpoint',
 	shellwords($Config{ldflags}), shellwords($Config{perllibs}), '-o', $target);
 system @command;
 $? == 0 or die "numeric admission fixture failed to compile: $?\n";
