@@ -1,0 +1,504 @@
+{
+   "beat_all" : false,
+   "builds" : {
+      "stock" : {
+         "config" : {
+            "archname" : "x86_64-linux-thread-multi",
+            "cc" : "cc",
+            "ccflags" : "-D_REENTRANT -D_GNU_SOURCE -fwrapv -fno-strict-aliasing -pipe -fstack-protector-strong -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64",
+            "gccversion" : "14.2.1 20241221",
+            "lddlflags" : "-shared -O2 -L/usr/local/lib -fstack-protector-strong",
+            "ldflags" : " -fstack-protector-strong -L/usr/local/lib",
+            "optimize" : "-O2",
+            "use64bitall" : "define",
+            "useithreads" : "define",
+            "usemultiplicity" : "define",
+            "version" : "v5.42.2",
+            "wump" : 0
+         },
+         "path" : "/home/marcus/projects/wump/master/build/checkpoint-7a16547/stock/perl/perl-5.42.2/perl",
+         "sha256" : "c7688d340a6002b222777a1c93c6892db939629a69266ed8b4e2834e7a0951da"
+      },
+      "wump" : {
+         "config" : {
+            "archname" : "x86_64-linux-thread-multi",
+            "cc" : "cc",
+            "ccflags" : "-D_REENTRANT -D_GNU_SOURCE -fwrapv -fno-strict-aliasing -pipe -fstack-protector-strong -D_LARGEFILE_SOURCE -D_FILE_OFFSET_BITS=64",
+            "gccversion" : "14.2.1 20241221",
+            "lddlflags" : "-shared -O2 -L/usr/local/lib -fstack-protector-strong",
+            "ldflags" : " -fstack-protector-strong -L/usr/local/lib",
+            "optimize" : "-O2",
+            "use64bitall" : "define",
+            "useithreads" : "define",
+            "usemultiplicity" : "define",
+            "version" : "v5.42.2",
+            "wump" : 1
+         },
+         "path" : "/home/marcus/projects/wump/worktrees/ordinary/build/perl/perl-5.42.2/perl",
+         "sha256" : "145e399a625fab83e5ee288a082361a242d4b311300101d2f9c9fb7304e5339d"
+      }
+   },
+   "machine" : {
+      "affinity" : "0,2,4,6",
+      "cpu_model" : "AMD Ryzen 7 PRO 4750U with Radeon Graphics",
+      "kernel" : "Linux 6.0.5-gentoo-x86_64 x86_64 GNU/Linux"
+   },
+   "parameters" : {
+      "jobs" : 8,
+      "passes" : 1,
+      "runs" : 10,
+      "workers" : 4
+   },
+   "samples_ms" : [
+      {
+         "first" : 7.051003,
+         "mode" : "stock",
+         "process" : 33.1500619649887,
+         "reused" : 6.968101,
+         "run" : 1,
+         "workers" : 1
+      },
+      {
+         "first" : 5.550455,
+         "mode" : "fork",
+         "process" : 35.1662505418062,
+         "reused" : 4.570298,
+         "run" : 1,
+         "workers" : 4
+      },
+      {
+         "first" : 12.235768,
+         "mode" : "ithreads",
+         "process" : 45.4983450472355,
+         "reused" : 4.22116,
+         "run" : 1,
+         "workers" : 4
+      },
+      {
+         "first" : 10.277339,
+         "mode" : "unused",
+         "process" : 41.3315920159221,
+         "reused" : 10.104481,
+         "run" : 1,
+         "workers" : 1
+      },
+      {
+         "first" : 7.10576,
+         "mode" : "wump",
+         "process" : 37.7052035182714,
+         "reused" : 5.795041,
+         "run" : 1,
+         "workers" : 4
+      },
+      {
+         "first" : 5.117856,
+         "mode" : "fork",
+         "process" : 35.3074008598924,
+         "reused" : 3.051731,
+         "run" : 2,
+         "workers" : 4
+      },
+      {
+         "first" : 12.526171,
+         "mode" : "ithreads",
+         "process" : 45.0421385467052,
+         "reused" : 3.602572,
+         "run" : 2,
+         "workers" : 4
+      },
+      {
+         "first" : 9.999091,
+         "mode" : "unused",
+         "process" : 39.5145919173956,
+         "reused" : 9.933159,
+         "run" : 2,
+         "workers" : 1
+      },
+      {
+         "first" : 6.317946,
+         "mode" : "wump",
+         "process" : 36.0462553799152,
+         "reused" : 5.070015,
+         "run" : 2,
+         "workers" : 4
+      },
+      {
+         "first" : 7.010425,
+         "mode" : "stock",
+         "process" : 30.3698750212789,
+         "reused" : 6.969988,
+         "run" : 2,
+         "workers" : 1
+      },
+      {
+         "first" : 12.324817,
+         "mode" : "ithreads",
+         "process" : 46.1244052276015,
+         "reused" : 3.655583,
+         "run" : 3,
+         "workers" : 4
+      },
+      {
+         "first" : 10.188011,
+         "mode" : "unused",
+         "process" : 39.6866109222174,
+         "reused" : 9.95942,
+         "run" : 3,
+         "workers" : 1
+      },
+      {
+         "first" : 6.950222,
+         "mode" : "wump",
+         "process" : 36.3092087209225,
+         "reused" : 5.711511,
+         "run" : 3,
+         "workers" : 4
+      },
+      {
+         "first" : 7.081036,
+         "mode" : "stock",
+         "process" : 30.7009238749743,
+         "reused" : 7.036197,
+         "run" : 3,
+         "workers" : 1
+      },
+      {
+         "first" : 5.394501,
+         "mode" : "fork",
+         "process" : 32.895976677537,
+         "reused" : 3.511218,
+         "run" : 3,
+         "workers" : 4
+      },
+      {
+         "first" : 9.956626,
+         "mode" : "unused",
+         "process" : 40.0461573153734,
+         "reused" : 9.924639,
+         "run" : 4,
+         "workers" : 1
+      },
+      {
+         "first" : 6.2678,
+         "mode" : "wump",
+         "process" : 36.0371759161353,
+         "reused" : 5.941429,
+         "run" : 4,
+         "workers" : 4
+      },
+      {
+         "first" : 7.059244,
+         "mode" : "stock",
+         "process" : 30.8789508417249,
+         "reused" : 6.98675,
+         "run" : 4,
+         "workers" : 1
+      },
+      {
+         "first" : 5.140206,
+         "mode" : "fork",
+         "process" : 33.9176217094064,
+         "reused" : 3.93851,
+         "run" : 4,
+         "workers" : 4
+      },
+      {
+         "first" : 12.482729,
+         "mode" : "ithreads",
+         "process" : 45.2045220881701,
+         "reused" : 3.665987,
+         "run" : 4,
+         "workers" : 4
+      },
+      {
+         "first" : 5.525313,
+         "mode" : "wump",
+         "process" : 34.4860618934035,
+         "reused" : 5.617714,
+         "run" : 5,
+         "workers" : 4
+      },
+      {
+         "first" : 6.941213,
+         "mode" : "stock",
+         "process" : 32.5803626328707,
+         "reused" : 6.935905,
+         "run" : 5,
+         "workers" : 1
+      },
+      {
+         "first" : 5.237216,
+         "mode" : "fork",
+         "process" : 32.4652642011642,
+         "reused" : 3.095661,
+         "run" : 5,
+         "workers" : 4
+      },
+      {
+         "first" : 12.275649,
+         "mode" : "ithreads",
+         "process" : 46.988976188004,
+         "reused" : 3.568769,
+         "run" : 5,
+         "workers" : 4
+      },
+      {
+         "first" : 9.990988,
+         "mode" : "unused",
+         "process" : 40.0520237162709,
+         "reused" : 9.888531,
+         "run" : 5,
+         "workers" : 1
+      },
+      {
+         "first" : 7.000019,
+         "mode" : "stock",
+         "process" : 31.6343577578664,
+         "reused" : 7.00924,
+         "run" : 6,
+         "workers" : 1
+      },
+      {
+         "first" : 5.456868,
+         "mode" : "fork",
+         "process" : 32.8049045056105,
+         "reused" : 3.734014,
+         "run" : 6,
+         "workers" : 4
+      },
+      {
+         "first" : 12.470786,
+         "mode" : "ithreads",
+         "process" : 45.662053860724,
+         "reused" : 3.848135,
+         "run" : 6,
+         "workers" : 4
+      },
+      {
+         "first" : 9.902289,
+         "mode" : "unused",
+         "process" : 40.4106602072716,
+         "reused" : 9.869115,
+         "run" : 6,
+         "workers" : 1
+      },
+      {
+         "first" : 6.92927,
+         "mode" : "wump",
+         "process" : 37.7253880724311,
+         "reused" : 6.791542,
+         "run" : 6,
+         "workers" : 4
+      },
+      {
+         "first" : 5.448767,
+         "mode" : "fork",
+         "process" : 34.8284961655736,
+         "reused" : 3.685404,
+         "run" : 7,
+         "workers" : 4
+      },
+      {
+         "first" : 12.11627,
+         "mode" : "ithreads",
+         "process" : 46.0746083408594,
+         "reused" : 3.133167,
+         "run" : 7,
+         "workers" : 4
+      },
+      {
+         "first" : 10.075496,
+         "mode" : "unused",
+         "process" : 41.5518712252378,
+         "reused" : 9.9905,
+         "run" : 7,
+         "workers" : 1
+      },
+      {
+         "first" : 6.592214,
+         "mode" : "wump",
+         "process" : 36.0642038285732,
+         "reused" : 5.580977,
+         "run" : 7,
+         "workers" : 4
+      },
+      {
+         "first" : 7.084179,
+         "mode" : "stock",
+         "process" : 30.5650131776929,
+         "reused" : 6.96419,
+         "run" : 7,
+         "workers" : 1
+      },
+      {
+         "first" : 12.341509,
+         "mode" : "ithreads",
+         "process" : 44.8473505675793,
+         "reused" : 3.008919,
+         "run" : 8,
+         "workers" : 4
+      },
+      {
+         "first" : 9.985471,
+         "mode" : "unused",
+         "process" : 39.5326111465693,
+         "reused" : 9.908436,
+         "run" : 8,
+         "workers" : 1
+      },
+      {
+         "first" : 7.33952,
+         "mode" : "wump",
+         "process" : 38.2198663428426,
+         "reused" : 5.893447,
+         "run" : 8,
+         "workers" : 4
+      },
+      {
+         "first" : 7.070559,
+         "mode" : "stock",
+         "process" : 31.7563712596893,
+         "reused" : 7.009936,
+         "run" : 8,
+         "workers" : 1
+      },
+      {
+         "first" : 5.591872,
+         "mode" : "fork",
+         "process" : 34.5917316153646,
+         "reused" : 4.180163,
+         "run" : 8,
+         "workers" : 4
+      },
+      {
+         "first" : 10.067884,
+         "mode" : "unused",
+         "process" : 40.8106436952949,
+         "reused" : 9.988054,
+         "run" : 9,
+         "workers" : 1
+      },
+      {
+         "first" : 6.912997,
+         "mode" : "wump",
+         "process" : 37.5774633139372,
+         "reused" : 5.881366,
+         "run" : 9,
+         "workers" : 4
+      },
+      {
+         "first" : 7.039969,
+         "mode" : "stock",
+         "process" : 31.1591550707817,
+         "reused" : 6.989613,
+         "run" : 9,
+         "workers" : 1
+      },
+      {
+         "first" : 4.433759,
+         "mode" : "fork",
+         "process" : 35.1991448551416,
+         "reused" : 4.774026,
+         "run" : 9,
+         "workers" : 4
+      },
+      {
+         "first" : 12.148257,
+         "mode" : "ithreads",
+         "process" : 46.483252197504,
+         "reused" : 4.151108,
+         "run" : 9,
+         "workers" : 4
+      },
+      {
+         "first" : 6.128186,
+         "mode" : "wump",
+         "process" : 36.105620674789,
+         "reused" : 5.114852,
+         "run" : 10,
+         "workers" : 4
+      },
+      {
+         "first" : 7.067976,
+         "mode" : "stock",
+         "process" : 30.8639332652092,
+         "reused" : 7.068185,
+         "run" : 10,
+         "workers" : 1
+      },
+      {
+         "first" : 4.436272,
+         "mode" : "fork",
+         "process" : 32.7592976391315,
+         "reused" : 3.518273,
+         "run" : 10,
+         "workers" : 4
+      },
+      {
+         "first" : 12.14239,
+         "mode" : "ithreads",
+         "process" : 44.2945538088679,
+         "reused" : 3.007662,
+         "run" : 10,
+         "workers" : 4
+      },
+      {
+         "first" : 10.031566,
+         "mode" : "unused",
+         "process" : 41.2620296701789,
+         "reused" : 9.970804,
+         "run" : 10,
+         "workers" : 1
+      }
+   ],
+   "schema" : "wump-analysis-v1",
+   "source" : {
+      "dirty" : false,
+      "fixture_sha256" : "92cc92eec4ec4e4bff5b0c22c622571f29ec8c7f541cf85431f92a0f868759fb",
+      "revision" : "5803e4d20c475f346bff4621c5c5e00497389549"
+   },
+   "summary" : {
+      "first" : {
+         "beat" : {
+            "fork" : false,
+            "ithreads" : true,
+            "stock" : true
+         },
+         "median_ms" : {
+            "fork" : 5.3158585,
+            "ithreads" : 12.300233,
+            "stock" : 7.0551235,
+            "unused" : 10.0153285,
+            "wump" : 6.7526055
+         }
+      },
+      "process" : {
+         "beat" : {
+            "fork" : false,
+            "ithreads" : true,
+            "stock" : false
+         },
+         "median_ms" : {
+            "fork" : 34.2546766623855,
+            "ithreads" : 45.5801994539797,
+            "stock" : 31.0190529562533,
+            "unused" : 40.2313419617712,
+            "wump" : 36.2074146978557
+         }
+      },
+      "reused" : {
+         "beat" : {
+            "fork" : false,
+            "ithreads" : false,
+            "stock" : true
+         },
+         "median_ms" : {
+            "fork" : 3.709709,
+            "ithreads" : 3.6290775,
+            "stock" : 6.9881815,
+            "unused" : 9.9462895,
+            "wump" : 5.753276
+         }
+      }
+   }
+}

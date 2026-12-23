@@ -87,9 +87,12 @@ jobs, HTTP/WebSocket progress and shutdown on one/four slots.
 The [direct Perl comparison](docs/PERL-COMPARISON.md) measures the dashboard
 analyzer with fresh and reused workers. The [interpreter follow-up](docs/PERL-HOT-PATH.md)
 cut median batch time by 21% in paired runs with four reused workers.
-Wump beat sequential Perl on the 20-pass batch. Both stock pools
-still finished in about half the time. Run `make bench-analysis-check` with the matched
-stock interpreter to check all three controls.
+The [ordinary execution split](docs/ORDINARY-CORE.md) cut 7.8%
+from the inactive interpreter's time, which remains 42% above stock on
+the 20-pass batch. Four active workers beat sequential stock Perl,
+but forks and ithreads still take about half as long as Wump. Run
+`make bench-analysis-check` with the matched stock interpreter to check
+all three controls.
 
 The matrix requires Go 1.21 or later. Go is a reference point. Progress is
 measured against previous Wump captures, without requiring a fixed Go speed
