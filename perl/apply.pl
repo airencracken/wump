@@ -392,7 +392,8 @@ for my $name (@vars, qw(sv_root sv_arenaroot sv_count body_arenas body_roots nom
 	next if $root_fields{$name}++;
 	$root_macros .= "#undef PL_$name\n#define PL_$name (aTHX->I$name)\n";
 }
-$root_macros .= "#ifdef PERL_HASH_RANDOMIZE_KEYS\n#undef PL_hash_rand_bits\n#define PL_hash_rand_bits (aTHX->Ihash_rand_bits)\n#endif\n#endif\n";
+$root_macros .= "#ifdef PERL_HASH_RANDOMIZE_KEYS\n#undef PL_hash_rand_bits\n#define PL_hash_rand_bits (aTHX->Ihash_rand_bits)\n#endif\n";
+$root_macros .= read_file("$FindBin::Bin/core/wump_root.h") . "#endif\n";
 $vars =~ s/#endif\n\z/$root_macros#endif\n/;
 write_file("$source/wump_task_embed.h", $vars);
 my $embed = read_file("$source/embedvar.h");

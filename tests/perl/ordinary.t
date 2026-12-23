@@ -104,4 +104,35 @@ WumpTest::check_program(q{
 }, 0, qr/\Aordinary opcode exceptions unwind after context activation\n\z/,
 	'ordinary opcode unwind retains native exception and root state');
 
+WumpTest::check_program(q{
+	use RootFixture;
+	sub match_word ($text) {
+		return unless $text =~ /(?<word>\w+)/;
+		return fc $+{word};
+	}
+	RootFixture::match_hook(\&match_word);
+	die "hook lost capture\n" unless match_word("ABC") eq 'abc' && RootFixture::match_hook() == 1;
+	{ package FirstFetch;
+		sub TIEHASH { bless {}, shift }
+		sub FETCH {
+			my @grow = (1) x 20000;
+			RootFixture::activate_and_clear();
+			die "fetch failed\n" if $_[1] eq 'fail';
+			return {text => 'Mixed'};
+		}
+	}
+	tie my %hash, 'FirstFetch';
+	sub lookup ($key, $depth = 5) {
+		return lookup($key, $depth - 1) if $depth;
+		return match_word($hash{$key}{text});
+	}
+	die "recursive lookup changed\n" unless lookup('ok') eq 'mixed' && RootFixture::match_hook() == 2;
+	eval { lookup('fail') };
+	die "lost FETCH exception\n" unless $@ eq "fetch failed\n";
+	die "wrong dispatch after unwind\n" unless match_word("OK") eq 'ok' && RootFixture::match_hook() == 3;
+	die "context leaked\n" if RootFixture::execution_context()->[1];
+	print "root recursion, magic and custom regex dispatch survived activation\n";
+}, 0, qr/\Aroot recursion, magic and custom regex dispatch survived activation\n\z/,
+	'root argument and lookup frames tolerate first activation in FETCH and later unwind');
+
 done_testing;

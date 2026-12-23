@@ -284,12 +284,14 @@ after migration. Dispatch selects a per-slot allocator separately. This is an
 implementation difference from the proposed task pointer above; it still uses
 one interpreter and never creates or clones an interpreter for `act`.
 Typed inline field accessors select the storage once per access. On x86-64
-ELF, the selector loads through the current FS base with volatile assembly;
-only the executable's TLS offset can be cached across calls. Other targets
-retain the out-of-line selector. Neither path retains a native thread address
-across migration. A sticky atomic flag bypasses task and allocator selection
-until that interpreter first activates either context. Clearing a context
-never clears the flag, since another executor may still be using it.
+ELF, the task selector loads through the current FS base. Its memory
+operand lets adjacent accesses share a load until the task slot might
+change. Allocator loads remain volatile because an act can migrate. Other
+targets retain the out-of-line selector. Neither path retains a native
+thread address across migration. A sticky atomic flag selects ordinary
+dispatch and bypasses allocator lookup until that interpreter first
+activates either context. Clearing a context never clears the flag,
+since another executor may still be using it.
 Cloning explicitly initializes the flag before the first locale-context switch
 and after the debug allocator poisons the interpreter. A native regression
 fills the clone allocation with nonzero bytes and checks that its first context
@@ -317,9 +319,18 @@ opcode retains its native public entry; custom ppaddr hooks still run. Once a
 callback activates a context, dispatch returns to the guarded standard loop
 before the next opcode. Atomic refcounts and shared-key safety remain enabled
 even on the inactive path, including for foreign native threads.
-Common opcode bodies and the native numeric setter bodies inline on this
-path. A setter rechecks activation before its store and falls back to the
-public guarded API if an earlier opcode callback activated a context.
+The smallest opcode bodies and native numeric setters inline in the loop.
+A setter rechecks activation before its store and falls back to the public
+guarded API if an earlier opcode callback activated a context.
+
+Larger ordinary opcodes compile in separate copies of the patched `pp_hot.c`
+and `pp.c` translation units. The compiler sees the same interpreter fields
+through the opcode, its file-local helpers and the inline functions from
+Perl's headers. Subroutine depth, lexical pads, regex slots and aggregate
+sizes use the root representation. Nested calls can grow the stack or
+activate Wump. The suspended frame still belongs to the interpreter and
+reads the current stack fields when it resumes. Explicit publication and
+shared storage remain possible even before the first task runs.
 
 ### 5.2 Escape tracking
 Go's compiler does escape analysis to decide what lives on the heap. We

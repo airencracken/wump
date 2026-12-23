@@ -23,8 +23,8 @@ include $dependencies
 miniperl libperl.a:
 \tcp runtime.o \$\@
 MAKE
-my @inputs=qw(runtime.o wump_runtime.mk wump_plain_ops.o wump_active_ops.o
-	wump_task_types.h wump_task_embed.h wump_plain_ops.h);
+my @inputs=qw(runtime.o wump_runtime.mk wump_plain_ops.o wump_active_ops.o wump_root_pp.o wump_root_pp_hot.o
+	inline.h sv_inline.h wump_task_types.h wump_task_embed.h wump_plain_ops.h);
 write_file($_,'initial runtime') for @inputs,qw(miniperl libperl.a);
 utime(100,100,@inputs)==@inputs or die $!;
 utime(200,200,qw(miniperl libperl.a))==2 or die $!;
@@ -43,4 +43,16 @@ for my $target (qw(miniperl libperl.a)) {
 }
 system 'make','--no-print-directory','-q','all';
 is($?,0,'relinked targets are stable on the next build');
+utime(100,100,'runtime.o')==1 or die $!;
+utime(200,200,qw(miniperl libperl.a))==2 or die $!;
+for my $unit (qw(wump_root_pp.o wump_root_pp_hot.o)) {
+	system 'make','--no-print-directory','-q','all';
+	is($?,0,"targets are up to date before changing $unit");
+	utime(300,300,$unit)==1 or die $!;
+	for my $target (qw(miniperl libperl.a)) {
+		system 'make','--no-print-directory','-q',$target;
+		is($?,1<<8,"changed $unit requires relinking $target");
+	}
+	utime(100,100,$unit)==1 or die $!;
+}
 done_testing;

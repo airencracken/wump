@@ -1,3 +1,42 @@
+# Compile whole opcode units so the native inline functions and file-local
+# helpers see the same root lvalues as their callers. Keep Perl_pp_* references
+# canonical for identity tests, optree construction and calls through hooks.
+sub ordinary_unit {
+	my ($source, $unit, $selected) = @_;
+	my $code = read_file("$source/$unit.c");
+	# apply_execution appends a blank line and an include. On upgrades
+	# other patches may have appended more source after that pair.
+	$code =~ s/^\n#include "wump_exec_\Q$unit\E\.h"\n//m;
+	$code =~ s/^#include "wump_frame_(?:enter|leave)\.h"\n//mg;
+	$code =~ s/\n+\z/\n/;
+	my $prefix = "#define WUMP_ROOT_CONTEXT\n";
+	my %helpers = map { $_ => 1 } $code =~ /^Perl_(\w+)\(/mg;
+	for my $symbol (sort keys %helpers) {
+		next if $symbol eq 'vivify_ref';
+		$prefix .= "#define Perl_$symbol Perl_wump_root_$symbol\n";
+	}
+	# vivify_ref already has a two-part macro wrapper.
+	$code =~ s/\bPerl_vivify_ref\b/Perl_wump_root_vivify_ref/g;
+	$code =~ s/\bwump_memory_impl_vivify_ref\b/wump_root_memory_impl_vivify_ref/g;
+	# Leave unused entries local so the optimizer can discard them. The RC
+	# stack implementation of PP_wrapped emits multiple declarations.
+	$prefix .= <<'C';
+#ifdef PERL_RC_STACK
+#define WUMP_LOCAL_WRAPPED
+#else
+#define WUMP_LOCAL_WRAPPED static __attribute__((unused))
+#endif
+C
+	$code =~ s{^(PP(?:_wrapped)?)\((\w+)}{
+		my ($pp, $name) = ($1, $2);
+		my $local = $pp eq 'PP' ? 'static __attribute__((unused)) ' : 'WUMP_LOCAL_WRAPPED ';
+		$local = '' if delete $selected->{$name};
+		"$local$pp(wump_root_$name"
+	}mge;
+	$code =~ s/\bPerl_wump_(read|write|method)_impl_/Perl_wump_root_wump_${1}_impl_/g;
+	write_file("$source/wump_root_$unit.c", $prefix . $code);
+}
+
 # Compile ordinary-context variants from the same patched native bodies.
 # Public opcode addresses stay unchanged, including custom ppaddr hooks.
 sub apply_ordinary {
@@ -76,7 +115,6 @@ C
 int
 Perl_wump_plain_runops(pTHX)
 {
-    struct wump_execution * const execution = &aTHX->execution;
     OP *op = PL_op;
     while (op) {
         if (S_wump_context_seen(aTHX)) return Perl_runops_standard(aTHX);
@@ -84,14 +122,22 @@ Perl_wump_plain_runops(pTHX)
         OP *next;
         switch (op->op_type) {
 C
-	for my $spec (@specs) {
-		my $name = $spec->[1];
-		my $opcode = uc($name);
-		$plain .= "        case OP_$opcode:\n"
+	my @root = qw(entersub leavesub multideref argcheck argdefelem argelem
+			sassign preinc postinc eq lt gt le ge ne subtract multiply
+			match fc helem aelem aelemfast padsv_store padrange padav padhv
+			rv2av rv2sv rv2gv gv and or defined cond_expr concat multiconcat
+			push shift list aassign exists length ref srefgen refgen anonhash anonlist);
+	my %selected = map { ("pp_$_" => 1) } @root;
+	ordinary_unit($source, $_, \%selected) for qw(pp_hot pp);
+	die "missing native root opcodes: " . join(', ', sort keys %selected) . "\n" if %selected;
+	$prototypes .= "OP *Perl_wump_root_pp_$_(pTHX);\n" for @root;
+	my %inline = map { $_->[1] => 1 } @specs;
+	for my $name ((map { $_->[1] } @specs), @root) {
+		my $entry = $inline{$name} ? "Perl_wump_plain_$name" : "Perl_wump_root_pp_$name";
+		$plain .= "        case OP_\U$name\E:\n"
 			. "            next = op->op_ppaddr == Perl_pp_$name\n"
-			. "                ? Perl_wump_plain_$name(aTHX) : op->op_ppaddr(aTHX);\n            break;\n";
+			. "                ? $entry(aTHX) : op->op_ppaddr(aTHX);\n            break;\n";
 	}
-	$plain .= execution_cases('next');
 	$plain .= <<'C';
         default:
             next = op->op_ppaddr(aTHX);
