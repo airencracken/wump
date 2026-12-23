@@ -60,12 +60,12 @@ static wump_element *wump_element_hv(pTHX_ HV *hv, const char *key,
 
 static SSize_t wump_element_fill(pTHX_ AV *av, bool inherit) {
 	/* Marker installation changes the header. Fetch its dispatch flag under
-	 * the metadata mutex, then run any native/user length magic outside it. */
+	 * a short metadata read, then run any native/user length magic outside it. */
 	bool magical;
 	if (PL_wump_task) {
-		wump_registry_read_lock(aTHX);
+		struct wump_numeric_reader *reader = wump_registry_enter(aTHX);
 		magical = SvRMAGICAL(av);
-		wump_registry_read_unlock(aTHX);
+		wump_registry_leave(aTHX_ reader);
 	} else magical = SvRMAGICAL(av);
 	SSize_t fill = magical ? mg_size((SV *)av) : AvFILLp(av);
 	if (PL_wump_task) {
@@ -302,7 +302,7 @@ static bool wump_hv_plain(pTHX_ HV *hv) {
 		|| wump_element_has(aTHX_ (SV *)hv)) return FALSE;
 	/* Logical storage readers do not exclude metadata-only marker changes.
 	 * This scan allocates nothing and never invokes a magic callback. */
-	wump_registry_read_lock(aTHX);
+	struct wump_numeric_reader *reader = wump_registry_enter(aTHX);
 	bool plain = SvTYPE(hv) == SVt_PVHV && !HvNAME_HEK(hv);
 	if (plain) {
 		for (MAGIC *mg = SvMAGIC(hv); mg; mg = mg->mg_moremagic) {
@@ -310,7 +310,7 @@ static bool wump_hv_plain(pTHX_ HV *hv) {
 				&& mg->mg_type != PERL_MAGIC_backref) { plain = FALSE; break; }
 		}
 	}
-	wump_registry_read_unlock(aTHX);
+	wump_registry_leave(aTHX_ reader);
 	return plain;
 }
 

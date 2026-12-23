@@ -88,6 +88,40 @@ static void callee_paths(pTHX) {
 	SvREFCNT_dec(reference);
 }
 
+static void registry_paths(pTHX) {
+	SV *published = newSViv(71);
+	SV *local = newSViv(42);
+	HV *hash = newHV();
+	Perl_wump_publish(aTHX_ published);
+	for (unsigned i = 0; i < 5; i++) {
+		locks = 0;
+		CHECK(Perl_wump_is_shared(aTHX_ published));
+		CHECK(!Perl_wump_is_shared(aTHX_ local));
+		CHECK(!Perl_wump_hv_readable(aTHX_ hash));
+		CHECK(Perl_wump_readable(aTHX_ published));
+		Perl_wump_publish(aTHX_ published);
+		CHECK(!i || (!locks && "warmed classification and claims should bypass the mutex"));
+	}
+	struct wump_shared *claim = Perl_wump_read_begin(aTHX_ published);
+	CHECK(claim);
+	bool busy = FALSE;
+	CHECK(!Perl_wump_mutation_try_begin(aTHX_ published, &busy) && busy);
+	Perl_wump_read_end(aTHX_ claim);
+	struct wump_mutation *writer = Perl_wump_mutation_begin(aTHX_ published);
+	CHECK(writer);
+	for (unsigned i = 0; i < 5; i++) {
+		CHECK(Perl_wump_is_shared(aTHX_ published));
+		CHECK(!Perl_wump_readable(aTHX_ published));
+	}
+	Perl_wump_mutation_end(aTHX_ writer);
+	CHECK(Perl_wump_readable(aTHX_ published));
+	Perl_wump_publish(aTHX_ local);
+	CHECK(Perl_wump_is_shared(aTHX_ local));
+	SvREFCNT_dec(published);
+	SvREFCNT_dec(local);
+	SvREFCNT_dec(hash);
+}
+
 static void root_paths(pTHX_ PerlInterpreter *other) {
 	struct wump_perl_task task = {0};
 	task.interp = aTHX; task.main = 1;
@@ -97,6 +131,7 @@ static void root_paths(pTHX_ PerlInterpreter *other) {
 	Perl_wump_allocator_activate(aTHX_ &pool);
 	private_hash_paths(aTHX);
 	callee_paths(aTHX);
+	registry_paths(aTHX);
 	OP op = {0}; op.op_type = OP_ADD;
 	OP *saved_op = PL_op;
 	SV **saved_sp = PL_stack_sp;

@@ -181,7 +181,7 @@ int main(int argc, char **argv, char **env) {
 	CHECK(Perl_wump_memory_shared(aTHX_ value) == 1);
 	locks = 0;
 	CHECK(Perl_wump_readable(aTHX_ value));
-	CHECK(locks == 2 && "scalar classification and claim must share one lookup, followed by release");
+	CHECK(locks == 1 && "classification and claim share one lookup, release needs no mutex");
 	locks = 0;
 	Perl_wump_publish(aTHX_ value);
 	CHECK(locks == 1);

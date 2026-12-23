@@ -286,9 +286,13 @@ static struct wump_numeric_reader *wump_numeric_pool(pTHX_ struct wump_perl_allo
 
 static void wump_numeric_register(pTHX_ struct wump_numeric_reader *reader) {
 	struct wump_memory *memory = aTHX->Iwump_memory;
-	assert(memory->write_depth && !reader->registered);
-	atomic_store_explicit(&memory->numeric_writer, 1, memory_order_seq_cst);
-	memory->numeric_gated = TRUE;
+	/* Both registration paths hold the mutex. A registry-only reader
+	 * can link an inactive slot without disturbing other readers. */
+	assert(!reader->registered);
+	if (memory->write_depth) {
+		atomic_store_explicit(&memory->numeric_writer, 1, memory_order_seq_cst);
+		memory->numeric_gated = TRUE;
+	}
 	reader->next = memory->numeric_readers;
 	memory->numeric_readers = reader;
 	reader->registered = TRUE;
@@ -338,19 +342,15 @@ void Perl_wump_memory_mark(pTHX_ SV *value, unsigned state) {
 	if (state && !node) croak("Wump: cannot allocate publication metadata");
 }
 
-int Perl_wump_memory_shared(pTHX_ const SV *value) {
-	if (!aTHX->Iwump_memory) return -1;
-	if (wump_memory_untracked(aTHX->Iwump_memory, value)) return -1;
-	wump_registry_read_lock(aTHX);
-	wump_shared *node = wump_memory_find(aTHX->Iwump_memory, value);
-	int result = node && node->state ? node->state == 2 : -1;
-	wump_registry_read_unlock(aTHX);
-	return result;
+/* The caller holds the registry mutex or has announced a short read. */
+static int wump_shared_state(struct wump_memory *memory, const SV *value) {
+	wump_shared *node = wump_memory_find(memory, value);
+	return node && node->state ? node->state == 2 : -1;
 }
 
-/* For callback-free, non-suspending access only. A NULL reader means
- * the recursive metadata mutex is held instead. */
-static struct wump_numeric_reader *wump_short_read_enter(pTHX_ struct wump_numeric_reader **slot) {
+/* For callback-free, non-suspending access only. No lock is held on
+ * failure. The caller selects the appropriate cold admission path. */
+static struct wump_numeric_reader *wump_short_read_try(pTHX_ struct wump_numeric_reader **slot) {
 	struct wump_numeric_reader *reader = NULL, *candidate = NULL;
 	if (!wump_metadata_depth) {
 		struct wump_perl_allocator *pool = S_wump_pool_context(aTHX);
@@ -370,8 +370,13 @@ static struct wump_numeric_reader *wump_short_read_enter(pTHX_ struct wump_numer
 			}
 		}
 	}
-	if (!reader) wump_memory_write_lock(aTHX_ TRUE);
 	*slot = candidate;
+	return reader;
+}
+
+static struct wump_numeric_reader *wump_short_read_enter(pTHX_ struct wump_numeric_reader **slot) {
+	struct wump_numeric_reader *reader = wump_short_read_try(aTHX_ slot);
+	if (!reader) wump_memory_write_lock(aTHX_ TRUE);
 	return reader;
 }
 
@@ -387,6 +392,52 @@ static void wump_short_read_warm(pTHX_ struct wump_numeric_reader *candidate) {
 static void wump_short_read_leave(pTHX_ struct wump_numeric_reader *reader) {
 	if (reader) atomic_store_explicit(&reader->active, 0, memory_order_release);
 	else Perl_wump_memory_unlock(aTHX);
+}
+
+/* The gate protects registry links, publication state and metadata
+ * against writers. Cold probes take only the registry lock, so they can
+ * coexist with numeric operations. Neither path protects node->writer
+ * against a claim finishing unless the mutex itself is held. */
+static struct wump_numeric_reader *wump_registry_enter(pTHX) {
+	struct wump_numeric_reader *candidate = NULL;
+	struct wump_numeric_reader *reader = NULL;
+	if (!(PL_signals & PERL_SIGNALS_UNSAFE_FLAG))
+		reader = wump_short_read_try(aTHX_ &candidate);
+	if (!reader) {
+		wump_registry_read_lock(aTHX);
+		if (candidate) wump_short_read_warm(aTHX_ candidate);
+	}
+	return reader;
+}
+
+static void wump_registry_leave(pTHX_ struct wump_numeric_reader *reader) {
+	if (reader) atomic_store_explicit(&reader->active, 0, memory_order_release);
+	else wump_registry_read_unlock(aTHX);
+}
+
+/* Return with either an announcement or the registry lock held. If
+ * access carries the writer bit, its owner is stable under the lock. */
+static wump_shared *wump_registry_lookup(pTHX_ const SV *value, struct wump_numeric_reader **reader) {
+	*reader = wump_registry_enter(aTHX);
+	wump_shared *node = wump_memory_find(aTHX->Iwump_memory, value);
+	if (node && *reader && (atomic_load_explicit(&node->access, memory_order_acquire) & WUMP_WRITER)) {
+		/* Only the mutex stabilizes the identity of a departing writer.
+		 * Drop the announcement before blocking and look up the node anew. */
+		wump_registry_leave(aTHX_ *reader);
+		wump_registry_read_lock(aTHX);
+		*reader = NULL;
+		node = wump_memory_find(aTHX->Iwump_memory, value);
+	}
+	return node;
+}
+
+int Perl_wump_memory_shared(pTHX_ const SV *value) {
+	struct wump_memory *memory = aTHX->Iwump_memory;
+	if (!memory || wump_memory_untracked(memory, value)) return -1;
+	struct wump_numeric_reader *reader = wump_registry_enter(aTHX);
+	int state = wump_shared_state(memory, value);
+	wump_registry_leave(aTHX_ reader);
+	return state;
 }
 
 /* A writer can keep its logical claim after releasing the mutex. Its
@@ -529,30 +580,26 @@ static bool wump_read_try_begin(pTHX_ const SV *value, struct wump_shared **clai
 	struct wump_perl_task *task = PL_wump_task;
 	if (!task && !shared) return TRUE;
 	if (wump_memory_untracked(aTHX->Iwump_memory, value)) return TRUE;
-	wump_registry_read_lock(aTHX);
-	wump_shared *node = wump_memory_find(aTHX->Iwump_memory, value);
-	if (!node || node->state != 2) {
-		wump_registry_read_unlock(aTHX);
-		return TRUE;
+	struct wump_numeric_reader *reader;
+	wump_shared *node = wump_registry_lookup(aTHX_ value, &reader);
+	bool allowed = TRUE;
+	if (node && node->state == 2) {
+		if (task && (atomic_load_explicit(&node->access, memory_order_acquire) & WUMP_WRITER)) {
+			assert(!reader);
+			allowed = node->writer == (const void *)task;
+		} else {
+			/* A new writer must drain this announcement or acquire the
+			 * mutex before checking access. Transfer protection to the
+			 * logical claim before leaving the short read. */
+			if (task) {
+				atomic_fetch_add_explicit(&node->access, 1, memory_order_acquire);
+				*claim = node;
+			}
+			if (shared) *shared = TRUE;
+		}
 	}
-	/* Root API callers retain snapshot semantics for explicitly published
-	 * scalars, even before the interpreter has activated an act. */
-	if (!task) {
-		if (shared) *shared = TRUE;
-		wump_registry_read_unlock(aTHX);
-		return TRUE;
-	}
-	unsigned access = atomic_load_explicit(&node->access, memory_order_acquire);
-	if (access & WUMP_WRITER) {
-		bool own = node->writer == (const void *)task;
-		wump_registry_read_unlock(aTHX);
-		return own;
-	}
-	atomic_fetch_add_explicit(&node->access, 1, memory_order_acquire);
-	if (shared) *shared = TRUE;
-	wump_registry_read_unlock(aTHX);
-	*claim = node;
-	return TRUE;
+	wump_registry_leave(aTHX_ reader);
+	return allowed;
 }
 
 bool Perl_wump_read_try_begin(pTHX_ const SV *value, struct wump_shared **claim) {
@@ -575,10 +622,12 @@ struct wump_shared *Perl_wump_read_begin(pTHX_ const SV *value) {
 
 void Perl_wump_read_end(pTHX_ struct wump_shared *claim) {
 	if (!claim) return;
-	wump_registry_read_lock(aTHX);
+	/* The caller keeps the head live for this claim. The release is
+	 * the last access to its node, including on the last reader. */
+	PERL_UNUSED_CONTEXT;
 	unsigned before = atomic_fetch_sub_explicit(&claim->access, 1, memory_order_release);
 	assert(before && !(before & WUMP_WRITER));
-	wump_registry_read_unlock(aTHX);
+	PERL_UNUSED_VAR(before);
 }
 
 void Perl_wump_memory_forget(pTHX_ SV *value) {

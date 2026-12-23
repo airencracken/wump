@@ -47,8 +47,8 @@ static MAGIC *wump_publish_marker(const SV *value) {
 
 static bool wump_memory_published(pTHX_ const SV *value) {
 	if (wump_memory_untracked(aTHX->Iwump_memory, value)) return FALSE;
-	wump_registry_read_lock(aTHX);
-	wump_shared *node = wump_memory_find(aTHX->Iwump_memory, value);
+	struct wump_numeric_reader *reader;
+	wump_shared *node = wump_registry_lookup(aTHX_ value, &reader);
 	bool published = node && node->state == WUMP_PUBLISH_SHARED;
 	bool busy = node && (atomic_load_explicit(&node->access, memory_order_acquire) & WUMP_WRITER)
 		&& node->writer != wump_memory_actor(aTHX);
@@ -58,23 +58,23 @@ static bool wump_memory_published(pTHX_ const SV *value) {
 		MAGIC *marker = wump_publish_marker(value);
 		published = marker && marker->mg_private == WUMP_PUBLISH_SHARED;
 	}
-	wump_registry_read_unlock(aTHX);
+	wump_registry_leave(aTHX_ reader);
 	if (busy) croak("Wump: publication overlaps mutation of a shared value");
 	return published;
 }
 
 bool Perl_wump_is_shared(pTHX_ const SV *value) {
 	if (!value) return FALSE;
-	/* Classification never changes an SV. Published heads cannot be numeric
-	 * targets; unregistered scalar heads belong to their calling act; and
-	 * implicit shared GVs/stashes are excluded by numeric admission's type
-	 * predicate. The registry mutex still excludes publication and metadata
-	 * writers while inspecting flags or magic. No callback occurs here. */
-	if (aTHX->Iwump_memory) wump_registry_read_lock(aTHX);
-	int shared = Perl_wump_memory_shared(aTHX_ value);
-	if (shared >= 0) {
-		wump_registry_read_unlock(aTHX);
-		return shared;
+	/* Inspect implicit shared values under the same protection as the
+	 * registry lookup. Neither path invokes Perl or changes the head. */
+	struct wump_memory *memory = aTHX->Iwump_memory;
+	struct wump_numeric_reader *reader = memory ? wump_registry_enter(aTHX) : NULL;
+	if (memory && !wump_memory_untracked(memory, value)) {
+		int shared = wump_shared_state(memory, value);
+		if (shared >= 0) {
+			wump_registry_leave(aTHX_ reader);
+			return shared;
+		}
 	}
 	bool result;
 	if (SvIMMORTAL(value)) result = TRUE;
@@ -87,7 +87,7 @@ bool Perl_wump_is_shared(pTHX_ const SV *value) {
 		MAGIC *mg = wump_publish_marker(value);
 		result = mg && mg->mg_private == WUMP_PUBLISH_SHARED;
 	}
-	if (aTHX->Iwump_memory) wump_registry_read_unlock(aTHX);
+	if (memory) wump_registry_leave(aTHX_ reader);
 	return result;
 }
 
