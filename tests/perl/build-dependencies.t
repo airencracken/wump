@@ -4,6 +4,7 @@ use warnings;
 use Test::More;
 use File::Temp 'tempdir';
 use Cwd 'abs_path';
+use File::Copy 'copy';
 
 my $dependencies=abs_path('perl/deps.mk');
 my $dir=tempdir('wump-build-deps-XXXXXX',TMPDIR=>1,CLEANUP=>1);
@@ -19,13 +20,15 @@ MINIPERL_EXE = miniperl
 LIBPERL = libperl.a
 ARCHOBJS = runtime.o
 OBJ_EXT = .o
-include $dependencies
+include deps.mk
 miniperl libperl.a:
 \tcp runtime.o \$\@
 MAKE
 my @inputs=qw(runtime.o wump_runtime.mk wump_plain_ops.o wump_active_ops.o wump_root_pp.o wump_root_pp_hot.o
 	inline.h sv_inline.h wump_task_types.h wump_task_embed.h wump_plain_ops.h);
 write_file($_,'initial runtime') for @inputs,qw(miniperl libperl.a);
+copy($dependencies,'deps.mk') or die $!;
+push @inputs,"deps.mk";
 utime(100,100,@inputs)==@inputs or die $!;
 utime(200,200,qw(miniperl libperl.a))==2 or die $!;
 system 'make','--no-print-directory','-q','all';
@@ -45,7 +48,7 @@ system 'make','--no-print-directory','-q','all';
 is($?,0,'relinked targets are stable on the next build');
 utime(100,100,'runtime.o')==1 or die $!;
 utime(200,200,qw(miniperl libperl.a))==2 or die $!;
-for my $unit (qw(wump_root_pp.o wump_root_pp_hot.o)) {
+for my $unit (qw(wump_root_pp.o wump_root_pp_hot.o deps.mk)) {
 	system 'make','--no-print-directory','-q','all';
 	is($?,0,"targets are up to date before changing $unit");
 	utime(300,300,$unit)==1 or die $!;
