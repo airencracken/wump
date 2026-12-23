@@ -2,7 +2,7 @@
 # A C frame belongs to one act even when that act migrates. Cache its task
 # pointer, never a native TLS address or the current executor's allocator.
 sub apply_active {
-	my ($source, $vars) = @_;
+	my ($source, $vars, $direct) = @_;
 	my $active = <<'C';
 /* Generated from pinned, patched Perl opcode bodies. */
 #include "EXTERN.h"
@@ -20,8 +20,10 @@ OP *Perl_wump_read_impl_modulo(pTHX);
 #undef PL_wump_task
 #define PL_wump_task wump_task
 C
+	$active .= execution_macros();
 	for my $name (@$vars) {
-		$active .= "#undef PL_$name\n#define PL_$name (*(wump_main ? &aTHX->I$name : &wump_task->I$name))\n";
+		next if $direct->{$name};
+		$active .= "#undef PL_$name\n#define PL_$name (*(wump_task->main ? &aTHX->I$name : &wump_task->I$name))\n";
 	}
 	my @specs = (
 		(map { ['pp_hot.c', $_] } qw(const nextstate gvsv padsv iter unstack null pushmark add)),
@@ -35,8 +37,8 @@ C
 		$start >= 0 && $end >= 0 or die "missing active opcode source $name\n";
 		my $body = substr($text, $start, $end + 3 - $start);
 		$body =~ s/    if \(!S_wump_context_seen\(aTHX\)\) return Perl_wump_plain_\Q$name\E\(aTHX\);\n//g;
-		$body =~ s/\QPP(pp_$name)\E/__attribute__((always_inline)) static inline OP *\nS_wump_active_$name(pTHX_ struct wump_perl_task *wump_task, bool wump_main)/;
-		$body =~ s/\n\{\n/\n{\n    PERL_UNUSED_ARG(wump_task);\n    PERL_UNUSED_ARG(wump_main);\n/;
+		$body =~ s/\QPP(pp_$name)\E/__attribute__((always_inline)) static inline OP *\nS_wump_active_$name(pTHX_ struct wump_perl_task *wump_task, struct wump_execution *execution)/;
+		$body =~ s/\n\{\n/\n{\n    PERL_UNUSED_ARG(wump_task);\n    PERL_UNUSED_ARG(execution);\n/;
 		$active .= "\n$body";
 	}
 	$active .= <<'C';
@@ -45,7 +47,7 @@ int
 Perl_wump_active_runops(pTHX_ struct wump_perl_task *wump_task)
 {
     assert(wump_task && wump_task->interp == aTHX);
-    const bool wump_main = wump_task->main != 0;
+    struct wump_execution * const execution = S_wump_execution(aTHX_ wump_task);
     unsigned ticks = 256;
     OP *op = PL_op;
     bool parallel = wump_nprocs() > 1;
@@ -62,9 +64,10 @@ C
 		my $opcode = uc($name);
 		$active .= "        case OP_$opcode:\n"
 			. "            op = op->op_ppaddr == Perl_pp_$name\n"
-			. "                ? S_wump_active_$name(aTHX_ wump_task, wump_main) : op->op_ppaddr(aTHX);\n"
+			. "                ? S_wump_active_$name(aTHX_ wump_task, execution) : op->op_ppaddr(aTHX);\n"
 			. "            break;\n";
 	}
+	$active .= execution_cases('op');
 	$active .= <<'C';
         default:
             op = op->op_ppaddr(aTHX);

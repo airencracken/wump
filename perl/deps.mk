@@ -10,3 +10,5 @@ av$(OBJ_EXT): wump_storage_av.c
 $(MINIPERL_EXE) $(LIBPERL): wump_runtime.mk $(ARCHOBJS)
 $(MINIPERL_EXE) $(LIBPERL) lib/buildcustomize.pl: wump_plain_ops$(OBJ_EXT) wump_active_ops$(OBJ_EXT)
 regcomp$(OBJ_EXT): wump_regex_roots.c
+pp_hot$(OBJ_EXT): wump_exec_pp_hot.h
+pp$(OBJ_EXT): wump_exec_pp.h

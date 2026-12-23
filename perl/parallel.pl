@@ -326,23 +326,22 @@ C
 	$call =~ s/switch \(SvTYPE\(sv\)\)/switch (S_wump_callee_flags(aTHX_ sv) \& SVTYPEMASK)/g;
 	# Resolve the callback-free common case with one coherent snapshot. Keep
 	# the slow path's fresh reads after magic and overloaded dereferencing.
-	unless (index($text, 'S_wump_callee_snapshot(pTHX_') >= 0) {
-		my $helper = <<'C';
+	my $snapshot = <<'C';
 STATIC CV *
 S_wump_callee_snapshot(pTHX_ SV *value, U32 *value_flags, U32 *callee_flags)
 {
-    bool parallel = Perl_wump_parallel(aTHX);
-    if (parallel) Perl_wump_memory_lock(aTHX);
+    if (Perl_wump_parallel(aTHX))
+        return Perl_wump_callee_snapshot(aTHX_ value, value_flags, callee_flags);
     U32 flags = SvFLAGS(value);
     CV *cv = MUTABLE_CV((flags & (SVf_ROK|SVs_GMG)) == SVf_ROK
         ? SvRV(value) : value);
     *value_flags = flags;
     *callee_flags = (SV *)cv == value ? flags : SvFLAGS(cv);
-    if (parallel) Perl_wump_memory_unlock(aTHX);
     return cv;
 }
 
 C
+	unless (index($text, 'S_wump_callee_snapshot(pTHX_') >= 0) {
 		# Insert after replacing the body: insertion changes its source offsets.
 		my $old = <<'C';
     /* a non-magic-RV -> CV ? */
@@ -376,11 +375,14 @@ C
 C
 		$call =~ s/\Q$old\E/$new/ or die "missing callee snapshot upgrade anchor\n";
 		substr($text, $call_start, $call_end - $call_start, $call);
-		$text =~ s/^PP\(pp_entersub\)/$helper . 'PP(pp_entersub)'/me
+		$text =~ s/^PP\(pp_entersub\)/$snapshot . 'PP(pp_entersub)'/me
 			or die "missing callee snapshot helper anchor\n";
 	} else {
 		substr($text, $call_start, $call_end - $call_start, $call);
 	}
+	# Refresh the helper on upgrades without duplicating the PP body.
+	$text =~ s/^STATIC CV \*\nS_wump_callee_snapshot\(pTHX_.*?^\}\n\n/$snapshot/ms
+		or die "missing callee snapshot helper\n";
 	write_file($file, $text);
 	# Foreach aliases an element; clearing its TEMP flag is a write to a
 	# published head even when the flag was already clear.

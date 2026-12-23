@@ -380,6 +380,39 @@ static void wump_short_read_leave(pTHX_ struct wump_numeric_reader *reader) {
 	else Perl_wump_memory_unlock(aTHX);
 }
 
+/* A writer can keep its logical claim after releasing the mutex. Its
+ * identity is only stable while holding that mutex. Retry there on conflict
+ * so recursive calls by the writer itself retain their normal semantics. */
+static bool wump_callee_busy(pTHX_ const SV *value, bool locked) {
+	struct wump_memory *memory = aTHX->Iwump_memory;
+	if (wump_memory_untracked(memory, value)) return FALSE;
+	wump_shared *node = wump_memory_find(memory, value);
+	return node && (atomic_load_explicit(&node->access, memory_order_acquire) & WUMP_WRITER)
+		&& (!locked || node->writer != wump_memory_actor(aTHX));
+}
+
+CV *Perl_wump_callee_snapshot(pTHX_ SV *value, U32 *value_flags, U32 *callee_flags) {
+	struct wump_numeric_reader *candidate;
+	struct wump_numeric_reader *reader = wump_short_read_enter(aTHX_ &candidate);
+	for (;;) {
+		if (!wump_callee_busy(aTHX_ value, !reader)) {
+			U32 flags = SvFLAGS(value);
+			SV *target = (flags & (SVf_ROK|SVs_GMG)) == SVf_ROK ? SvRV(value) : value;
+			if (target == value || !wump_callee_busy(aTHX_ target, !reader)) {
+				*value_flags = flags;
+				*callee_flags = target == value ? flags : SvFLAGS(target);
+				if (!reader && candidate) wump_short_read_warm(aTHX_ candidate);
+				wump_short_read_leave(aTHX_ reader);
+				return MUTABLE_CV(target);
+			}
+		}
+		wump_short_read_leave(aTHX_ reader);
+		if (!reader) croak("Wump: call overlaps mutation of a shared value");
+		Perl_wump_memory_lock(aTHX);
+		reader = candidate = NULL;
+	}
+}
+
 #if defined(PERL_PRESERVE_IVUV) && !defined(PERL_RC_STACK)
 static bool wump_numeric_source(pTHX_ SV *value) {
 	wump_shared *node = wump_memory_untracked(aTHX->Iwump_memory, value)
@@ -406,11 +439,11 @@ bool Perl_wump_numeric_enter(pTHX_ SV *target) {
 	/* Admission cannot invoke Perl or suspend. Select this C invocation's
 	 * act-owned fields once, rather than repeatedly re-entering TLS getters.
 	 * The main act uses the interpreter's root fields, as the accessors do. */
-	const bool main = task->main != 0;
-	if (!(main ? aTHX->Icurstackinfo : task->Icurstackinfo)
-		|| (main ? aTHX->Iphase : task->Iphase) == PERL_PHASE_DESTRUCT || TAINT_get
+	struct wump_execution *execution = S_wump_execution(aTHX_ task);
+	if (!execution->Icurstackinfo
+		|| (task->main ? aTHX->Iphase : task->Iphase) == PERL_PHASE_DESTRUCT || TAINT_get
 		|| (PL_signals & PERL_SIGNALS_UNSAFE_FLAG)) return FALSE;
-	OP *op = main ? aTHX->Iop : task->Iop;
+	OP *op = execution->Iop;
 	if (!op || (op->op_type != OP_ADD && op->op_type != OP_MODULO)) return FALSE;
 	const OPCODE operation = op->op_type;
 	struct wump_numeric_reader *candidate;
@@ -426,7 +459,7 @@ bool Perl_wump_numeric_enter(pTHX_ SV *target) {
 	svtype kind = SvTYPE(target);
 	if ((kind != SVt_IV && kind != SVt_PVIV && kind != SVt_PVNV) || SvOBJECT(target)
 		|| (SvFLAGS(target) & (SVf_THINKFIRST | SVf_IVisUV | SVf_OOK))) goto fallback;
-	SV **stack = main ? aTHX->Istack_sp : task->Istack_sp;
+	SV **stack = execution->Istack_sp;
 	SV *left = stack[-1], *right = stack[0];
 	if (!left || !right || !wump_numeric_source(aTHX_ left)
 		|| !wump_numeric_source(aTHX_ right)) goto fallback;

@@ -43,8 +43,12 @@ $header .= "struct wump_read_frame;\n";
 $header .= "struct wump_memory;\nstruct wump_mutation;\nstruct wump_retired;\n";
 $header .= "struct wump_shared;\nstruct wump_borrow;\n";
 $header .= "struct wump_numeric_reader;\n";
-$header .= "struct wump_cv_slot;\nstruct wump_regex_slot;\nstruct wump_local;\nstruct wump_element;\nstruct wump_element_iter;\nstruct wump_perl_task {\n";
+$header .= "struct wump_cv_slot;\nstruct wump_regex_slot;\nstruct wump_local;\nstruct wump_element;\nstruct wump_element_iter;\n";
+require "$FindBin::Bin/context.pl";
+my ($execution, $direct) = execution_layout($intrp, \%types, \@vars);
+$header .= $execution;
 for my $name (@vars) {
+	next if $direct->{$name};
 	exists $types{$name} or die "Missing upstream interpreter field: $name\n";
 	$header .= "\t$types{$name} I$name;\n";
 }
@@ -75,6 +79,7 @@ void Perl_wump_xs_allow(pTHX_ CV *cv);
 void Perl_wump_xs_check(pTHX_ CV *cv);
 bool Perl_wump_channel_call(pTHX_ CV *cv);
 bool Perl_wump_parallel(pTHX);
+CV *Perl_wump_callee_snapshot(pTHX_ SV *value, U32 *value_flags, U32 *callee_flags);
 bool Perl_wump_numeric_enter(pTHX_ SV *target);
 void Perl_wump_numeric_leave(pTHX);
 SV *Perl_wump_xs_scalar(pTHX_ SV *value, const char *operation);
@@ -249,6 +254,15 @@ edit('perl.h', "    struct wump_read_frame *Iwump_read_frame;",
 	"    struct wump_read_frame *Iwump_read_frame;\n    struct wump_memory *Iwump_memory;");
 edit('perl.h', "    struct wump_memory *Iwump_memory;",
 	"    struct wump_memory *Iwump_memory;\n    U32 Iwump_context_seen;");
+edit('perl.h', "struct interpreter {\n#  include \"intrpvar.h\"", <<'C' =~ s/\n\z//r);
+struct interpreter {
+    union {
+        struct {
+#  include "intrpvar.h"
+        };
+        struct wump_execution execution;
+    };
+C
 # perl_clone switches locale before zeroing the newly malloc'd interpreter.
 # DEBUGGING then poisons it again before accessing redirected state lvalues.
 edit('sv.c', "    my_perl->Iphase = PERL_PHASE_CONSTRUCT;\n    PERL_SET_THX(my_perl);",
@@ -306,6 +320,12 @@ S_wump_pool_context(pTHX)
 #endif
 }
 #define PL_wump_task S_wump_task_context(aTHX)
+PERL_STATIC_INLINE struct wump_execution *
+S_wump_execution(pTHX_ struct wump_perl_task *task)
+{
+    assert(!task || task->interp == aTHX);
+    return task && !task->main ? &task->execution : &aTHX->execution;
+}
 C
 for my $name (@vars) {
 	# Select once per field access. The selector reloads through the current
@@ -568,6 +588,10 @@ require "$FindBin::Bin/carp.pl";
 apply_carp($source);
 edit('pp_hot.c', "\n                SvTEMP_off(sv);",
 	"\n                if (!PL_wump_task || !Perl_wump_is_shared(aTHX_ sv)) SvTEMP_off(sv);");
+# sv_mortalcopy_flags creates a fresh head after any get magic. Clearing
+# TEMP on that new head needs no publication lookup, even for a shared RV.
+edit('pp_hot.c', "                    sv = newsv;\n                }\n                if (!PL_wump_task || !Perl_wump_is_shared(aTHX_ sv)) SvTEMP_off(sv);",
+	"                    SvTEMP_off(newsv);\n                    continue;\n                }\n                if (!PL_wump_task || !Perl_wump_is_shared(aTHX_ sv)) SvTEMP_off(sv);");
 edit('toke.c', "Perl_lex_start(pTHX_ SV *line, PerlIO *rsfp, U32 flags)\n{",
 	"Perl_lex_start(pTHX_ SV *line, PerlIO *rsfp, U32 flags)\n{\n    if (Perl_wump_parallel(aTHX))\n        croak(\"Wump: runtime compilation is not supported during parallel execution\");");
 edit('regcomp.c', '#include "regcomp_internal.h"',
@@ -620,7 +644,8 @@ apply_yield($source);
 require "$FindBin::Bin/ordinary.pl";
 apply_ordinary($source);
 require "$FindBin::Bin/active.pl";
-apply_active($source, \@vars);
+apply_active($source, \@vars, $direct);
+apply_execution($source);
 require "$FindBin::Bin/porting.pl";
 apply_porting($source);
 print "Applied Wump task-state integration to $source\n";

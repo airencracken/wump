@@ -64,6 +64,30 @@ static void private_hash_paths(pTHX) {
 	LEAVE;
 }
 
+static void callee_paths(pTHX) {
+	SV *target = newSViv(7);
+	SV *reference = newRV_noinc(target);
+	Perl_wump_publish(aTHX_ reference);
+	U32 flags, callee;
+	for (int i = 0; i < 4; i++) {
+		locks = 0;
+		CHECK((SV *)Perl_wump_callee_snapshot(aTHX_ reference, &flags, &callee) == target);
+		CHECK(flags == SvFLAGS(reference) && callee == SvFLAGS(target));
+		CHECK((SV *)Perl_wump_callee_snapshot(aTHX_ target, &flags, &callee) == target);
+		CHECK(flags == callee && callee == SvFLAGS(target));
+		CHECK(!i || !locks);
+	}
+	/* The logical owner may inspect its own value through the RV. */
+	struct wump_mutation *guard = Perl_wump_mutation_begin(aTHX_ target);
+	CHECK(guard);
+	for (int i = 0; i < 4; i++) {
+		CHECK((SV *)Perl_wump_callee_snapshot(aTHX_ reference, &flags, &callee) == target);
+		CHECK(callee == SvFLAGS(target));
+	}
+	Perl_wump_mutation_end(aTHX_ guard);
+	SvREFCNT_dec(reference);
+}
+
 static void root_paths(pTHX_ PerlInterpreter *other) {
 	struct wump_perl_task task = {0};
 	task.interp = aTHX; task.main = 1;
@@ -72,6 +96,7 @@ static void root_paths(pTHX_ PerlInterpreter *other) {
 	Perl_wump_allocator_init(aTHX_ &pool);
 	Perl_wump_allocator_activate(aTHX_ &pool);
 	private_hash_paths(aTHX);
+	callee_paths(aTHX);
 	OP op = {0}; op.op_type = OP_ADD;
 	OP *saved_op = PL_op;
 	SV **saved_sp = PL_stack_sp;

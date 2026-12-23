@@ -38,7 +38,16 @@ an inactive or different interpreter must use its own root fields. The sticky
 `Iwump_context_seen` flag is a selection optimization, never a publication or
 ownership proof, and must not be cleared while another executor can use it.
 
-Enforcement: [selector generation](../perl/apply.pl#L259),
+The ordinary loop selects the interpreter's execution prefix. The active
+loop selects the same prefix for the main act and the task's own prefix
+for a child. Both views alias the native fields. Only fields classified in
+`perl/taskvars` may use that prefix. Shared fields interleaved in the layout
+remain interpreter-owned. Native entry, argument binding, return and
+multideref may keep the selected base across callbacks. A custom opcode
+address must still run through the normal Perl entry point.
+
+Enforcement: [selector generation](../perl/apply.pl#L273),
+[layout and native bodies](../perl/context.pl),
 [activation](../perl/core/wump_core.c#L14). Evidence:
 [task-context](../tests/perl/task-context.c),
 [clone-context](../tests/perl/clone-context.c),
@@ -50,7 +59,7 @@ An act pointer owned by the current C invocation can remain stable. Native TLS
 addresses, current-M pointers and allocator pointers cannot be cached across a
 possible scheduling call. A slot can move to another OS thread after handoff.
 
-Enforcement: [dispatch hook](../perl/core/wump_core.c#L387),
+Enforcement: [dispatch hook](../perl/core/wump_core.c#L456),
 [scheduler](../runtime/src/sched.c#L595),
 [allocator selection](../perl/core/wump_alloc.c#L15). Evidence:
 [native context](../tests/test_context.c),
@@ -261,6 +270,14 @@ user callbacks. Logical writer/capture guards can survive supported callbacks
 and must unwind on errors and abandonment. Use the guarded APIs rather than
 assuming a direct internal mutex call installs every scheduling prohibition.
 
+Parallel call entry reads the callable and, for a plain reference, its
+target under a single short read. A logical writer can outlive the
+metadata lock. On conflict, drop the announcement, take the lock and
+restart from the callable before inspecting the writer identity. A foreign
+writer causes an exception only after releasing the lock. The snapshot
+ends before magic, overload resolution, allocation by Perl or suspension.
+It grants no ownership of the target.
+
 An existing element in a private hash may use a published interned key under
 the same short reader protocol as cached integers. Exclude metadata writers
 and reject a key with an outstanding logical writer before inspecting the key.
@@ -270,9 +287,10 @@ the reader before returning the original element, which the hash still owns.
 No key bytes or entry pointers escape. Misses, special values and published
 containers retain the existing lookup and lifetime rules.
 
-Enforcement: [metadata guard and scheduling check](../perl/core/wump_memory.c#L715),
-[numeric admission](../perl/core/wump_memory.c#L402),
-[private hash lookup](../perl/core/wump_memory.c#L1080),
+Enforcement: [metadata guard and scheduling check](../perl/core/wump_memory.c#L748),
+[callable snapshot](../perl/core/wump_memory.c#L394),
+[numeric admission](../perl/core/wump_memory.c#L435),
+[private hash lookup](../perl/core/wump_memory.c#L1113),
 [callback snapshots](../perl/core/wump_reads.c#L57). Evidence:
 [native integration](../tests/perl/native-integration.t),
 [reader protocol and publication](../tests/perl/numeric-admission.c),

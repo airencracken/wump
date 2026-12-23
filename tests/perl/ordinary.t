@@ -38,8 +38,11 @@ WumpTest::check_program(q{
 	use RootFixture;
 	sub sum ($limit) { my $total = 0; $total += $_ % 97 for 1..$limit; return $total }
 	sub hooked () { my $value = 42; return $value }
+	sub caller_hook () { hooked() }
+	RootFixture::call_hook(\&caller_hook);
 	RootFixture::constant_hook(\&hooked);
-	die "ordinary dispatch bypassed custom ppaddr\n" unless hooked() == 42 && RootFixture::constant_hook() == 1;
+	die "ordinary dispatch bypassed custom ppaddr\n" unless caller_hook() == 42
+		&& RootFixture::constant_hook() == 1 && RootFixture::call_hook() == 1;
 	die "cold root changed\n" unless sum(1000) == 47025;
 	{ package TransitionNumber;
 		use overload '0+' => sub {

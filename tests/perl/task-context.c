@@ -83,7 +83,19 @@ static void *exercise(void *arg) {
 			/* A selected main act still uses the interpreter's original
 			 * fields. Returning to a child must select its lvalues afresh. */
 			OP **child_slot = &PL_op;
+#ifndef WUMP_TASK_LEGACY
+			struct wump_execution *frame = S_wump_execution(aTHX_ PL_wump_task);
+			if (&frame->Iop != child_slot || &frame->Icomppad != &PL_comppad
+				|| &frame->Icurstackinfo != &PL_curstackinfo)
+				atomic_store(&f->failed, 1);
+#endif
 			activate(aTHX_ &main_task);
+#ifndef WUMP_TASK_LEGACY
+			struct wump_execution *root = S_wump_execution(aTHX_ PL_wump_task);
+			if (&root->Istack_sp != &aTHX->Istack_sp || &root->Icomppad != &PL_comppad
+				|| frame->Iop != &ops[i % 2] || frame->Isavestack_ix != i)
+				atomic_store(&f->failed, 1);
+#endif
 			if (PL_wump_task != &main_task || &PL_op != &aTHX->Iop || PL_op != f->root)
 				atomic_store(&f->failed, 1);
 			activate(aTHX_ &task);

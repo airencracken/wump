@@ -13,15 +13,20 @@ static OP *hooked_constant(pTHX) {
 	__atomic_add_fetch(&constant_hook_calls, 1, __ATOMIC_RELAXED);
 	return PL_ppaddr[OP_CONST](aTHX);
 }
-static bool hook_constant(OP *op) {
+static UV call_hook_calls;
+static OP *hooked_call(pTHX) {
+	__atomic_add_fetch(&call_hook_calls, 1, __ATOMIC_RELAXED);
+	return PL_ppaddr[OP_ENTERSUB](aTHX);
+}
+static bool hook_native(OP *op, OPCODE type, Perl_ppaddr_t hook) {
 	if (!op) return FALSE;
-	if (op->op_type == OP_CONST && op->op_ppaddr == PL_ppaddr[OP_CONST]) {
-		op->op_ppaddr = hooked_constant;
+	if (op->op_type == type && op->op_ppaddr == PL_ppaddr[type]) {
+		op->op_ppaddr = hook;
 		return TRUE;
 	}
 	if (op->op_flags & OPf_KIDS) {
 		for (OP *child = cUNOPx(op)->op_first; child; child = OpSIBLING(child))
-			if (hook_constant(child)) return TRUE;
+			if (hook_native(child, type, hook)) return TRUE;
 	}
 	return FALSE;
 }
@@ -31,9 +36,21 @@ static XS(xs_constant_hook) {
 	if (items > 1 || (items && PL_wump_task)) croak("Usage: RootFixture::constant_hook([CV outside an act])");
 	if (items) {
 		if (!SvROK(ST(0)) || SvTYPE(SvRV(ST(0))) != SVt_PVCV) croak("CV reference required");
-		if (!hook_constant(CvROOT((CV *)SvRV(ST(0))))) croak("native constant opcode required");
+		if (!hook_native(CvROOT((CV *)SvRV(ST(0))), OP_CONST, hooked_constant)) croak("native constant opcode required");
 	}
 	ST(0) = sv_2mortal(newSVuv(__atomic_load_n(&constant_hook_calls, __ATOMIC_RELAXED)));
+	XSRETURN(1);
+}
+
+static XS(xs_call_hook) {
+	dXSARGS;
+	PERL_UNUSED_VAR(cv);
+	if (items > 1 || (items && PL_wump_task)) croak("Usage: RootFixture::call_hook([CV outside an act])");
+	if (items) {
+		if (!SvROK(ST(0)) || SvTYPE(SvRV(ST(0))) != SVt_PVCV) croak("CV reference required");
+		if (!hook_native(CvROOT((CV *)SvRV(ST(0))), OP_ENTERSUB, hooked_call)) croak("native call required");
+	}
+	ST(0) = sv_2mortal(newSVuv(__atomic_load_n(&call_hook_calls, __ATOMIC_RELAXED)));
 	XSRETURN(1);
 }
 
@@ -635,6 +652,7 @@ XS_EXTERNAL(boot_RootFixture) {
 	newXS("RootFixture::debug_runops", xs_debug_runops, __FILE__);
 	newXS("RootFixture::key_too_large", xs_key_too_large, __FILE__);
 	newXS("RootFixture::activate_and_clear", xs_activate_and_clear, __FILE__);
+	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::call_hook", xs_call_hook, __FILE__));
 	Perl_wump_xs_allow(aTHX_ newXS("RootFixture::constant_hook", xs_constant_hook, __FILE__));
 	newXS("RootFixture::key_missing", xs_key_missing, __FILE__);
 	/* Parallel retirement fixtures pass private reference heads and plain

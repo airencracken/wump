@@ -46,7 +46,7 @@ is_deeply([sort keys %selected], [sort keys %tasks], 'task-local classification 
 open my $perl_header, '<', "$source/perl.h" or die $!;
 my $perl_text = do {local $/; <$perl_header>};
 close $perl_header or die $!;
-$perl_text =~ /struct interpreter\s*\{\s*#\s*include "intrpvar.h"(.*?)\n\};/s
+$perl_text =~ /struct interpreter\s*\{\s*union\s*\{\s*struct\s*\{\s*#\s*include "intrpvar.h"(.*?)\n\};/s
 	or die 'interpreter definition missing';
 my %extra = map {$_ => 1} $1 =~ /\b(Iwump_\w+)\b/g;
 ok(keys(%extra), 'source includes the Wump interpreter layout');

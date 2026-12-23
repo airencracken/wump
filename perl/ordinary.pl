@@ -76,6 +76,7 @@ C
 int
 Perl_wump_plain_runops(pTHX)
 {
+    struct wump_execution * const execution = &aTHX->execution;
     OP *op = PL_op;
     while (op) {
         if (S_wump_context_seen(aTHX)) return Perl_runops_standard(aTHX);
@@ -90,6 +91,7 @@ C
 			. "            next = op->op_ppaddr == Perl_pp_$name\n"
 			. "                ? Perl_wump_plain_$name(aTHX) : op->op_ppaddr(aTHX);\n            break;\n";
 	}
+	$plain .= execution_cases('next');
 	$plain .= <<'C';
         default:
             next = op->op_ppaddr(aTHX);

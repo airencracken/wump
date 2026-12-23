@@ -252,8 +252,9 @@ void Perl_wump_panic(pTHX_ SV *error) {
 #include "wump_lock.c"
 
 static wump_cv_slot *wump_cv_find(pTHX_ const CV *cv) {
-	if (PL_wump_task != NULL) {
-		for (wump_cv_slot *slot = PL_wump_task->cvs; slot != NULL; slot = slot->next) {
+	struct wump_perl_task *task = PL_wump_task;
+	if (task) {
+		for (wump_cv_slot *slot = task->cvs; slot != NULL; slot = slot->next) {
 			if (slot->cv == cv) return slot;
 		}
 	}
@@ -424,9 +425,12 @@ SV **Perl_wump_gv_sv(GV *gv) {
 
 AV **Perl_wump_gv_av(GV *gv) {
 	dTHX;
+	struct wump_perl_task *task = PL_wump_task;
+	if (!task) return &GvGP(gv)->gp_av;
+	struct wump_execution *execution = S_wump_execution(aTHX_ task);
 	wump_local *binding = wump_local_find(aTHX_ gv, 'a', FALSE);
 	GV *effective = GvEGV(gv) ? GvEGV(gv) : gv;
-	if (PL_wump_task && GvSTASH(effective) == aTHX->Idebstash
+	if (GvSTASH(effective) == aTHX->Idebstash
 		&& memEQs(GvNAME(effective), GvNAMELEN(effective), "args")) {
 		if (!binding) {
 			binding = wump_local_implicit(aTHX_ gv, 'a', (SV *)newAV());
@@ -439,8 +443,8 @@ AV **Perl_wump_gv_av(GV *gv) {
 		return (AV **)&binding->value;
 	}
 	if (binding != NULL) return (AV **)&binding->value;
-	if (PL_wump_task != NULL && gv == aTHX->Idefgv) gv = PL_defgv;
-	if (PL_wump_task && gv != PL_defgv) Perl_wump_publish(aTHX_ (SV *)GvGP(gv)->gp_av);
+	if (gv == aTHX->Idefgv) gv = execution->Idefgv;
+	if (gv != execution->Idefgv) Perl_wump_publish(aTHX_ (SV *)GvGP(gv)->gp_av);
 	return &GvGP(gv)->gp_av;
 }
 
