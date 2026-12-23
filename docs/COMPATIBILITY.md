@@ -48,8 +48,8 @@ the gate without protecting shared compiler state would be incorrect.
 The [catalogue](state-inventory.tsv) includes 344 interpreter declarations,
 57 process declarations and eight Wump interpreter fields: 409 rows, including
 conditional fields not compiled on this host. Current classifications are
-63 task-local, seven executor-local, 24 intentionally shared, 82 interpreter-global
-and 233 unresolved declarations. These counts measure reviewed classification,
+63 task-local, seven executor-local, 25 intentionally shared, 82 interpreter-global
+and 232 unresolved declarations. These counts measure reviewed classification,
 not defects or a percentage of compatibility achieved.
 
 A private field can point to a shared value. Native C statics, external TLS,

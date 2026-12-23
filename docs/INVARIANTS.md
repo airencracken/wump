@@ -42,8 +42,11 @@ The ordinary loop selects the interpreter's execution prefix. The active
 loop selects the same prefix for the main act and the task's own prefix
 for a child. Both views alias the native fields. Only fields classified in
 `perl/taskvars` may use that prefix. Shared fields interleaved in the layout
-remain interpreter-owned. Native entry, argument binding, return and
-multideref may keep the selected base across callbacks. A custom opcode
+remain interpreter-owned. Native entry, argument binding, return,
+multideref, matching, case folding, scope cleanup and warning checks may keep
+the selected base across callbacks. The x86-64 ELF task load names its TLS
+slot as a compiler input so a replacement invalidates a previous selection.
+Field accesses still check the interpreter identity. A custom opcode
 address must still run through the normal Perl entry point.
 
 Enforcement: [selector generation](../perl/apply.pl#L273),

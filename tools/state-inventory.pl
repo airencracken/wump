@@ -40,6 +40,8 @@ for my $file (qw(intrpvar.h perlvars.h)) {
 				$evidence = 'perl/core/wump_core.c:415;perl/carp.pl:1';
 				$note = 'Active cache resolves the current act-local DB::args binding; Carp localizes each caller_info invocation. Non-owning argument arrays cannot be published; general debugger state remains unaudited.';
 			}
+		} elsif ($scope eq 'I' && $name eq 'sv_consts') {
+			($owner, $assessment, $evidence, $note) = ('intentionally-shared', 'parallel startup initializes every method name', 'perl/core/wump_core.c:702;tests/perl/regex-parallel.t:8', 'The interpreter owns the table through destruction. Parallel acts read initialized slots. Serial execution retains lazy initialization.');
 		} elsif ($scope eq 'I' && $shared{$name}) {
 			($owner, $assessment, $evidence, $note) = ('intentionally-shared', 'bounded guards or phase restriction; not blanket concurrency certification', 'perl/core/wump_core.c:269;perl/core/wump_keys.c:22;perl/refcount.pl:5', 'Code/templates/namespaces/roots remain shared; payload mutation and lazy caches need their own protocol.');
 		} elsif ($scope eq 'I' && $phase{$name}) {
