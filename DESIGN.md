@@ -887,6 +887,11 @@ references describe current behavior; the goals above remain acceptance criteria
 
 ## 9. Open questions
 
+The [language directions note](docs/LANGUAGE-DIRECTIONS.md) explores a
+broader question. How far could the same code take us from a shell pipeline
+to a deployed service, and how much Perl 5 compatibility would we need?
+The goals above still apply to the Perl fork.
+
 - How much ownership specialization can remove shared metadata work without
   changing magic, aliasing, publication or exception behavior?
 - What are the escape-walk and storage-retirement costs on large real graphs?
