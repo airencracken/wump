@@ -99,6 +99,10 @@ reference copies, reads and release. With four workers on the larger array
 workload, whole-process time fell from 224 to 151 ms. Sequential Perl took
 165 ms, forks 70 ms and ithreads 83 ms.
 
+[Sharing numeric reads](docs/NUMERIC-READS.md) reduced four-worker
+arithmetic work time by 16.7%. Single additions still cost slightly
+more. Forks and ithreads remain faster on all three measured workloads.
+
 The matrix requires Go 1.21 or later. Go is a reference point. Progress is
 measured against previous Wump captures, without requiring a fixed Go speed
 ratio. The matrix covers ordinary operations

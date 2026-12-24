@@ -1,0 +1,47 @@
+# To display the perf.data header info, please use --header/--header-only options.
+# Total Lost Samples: 0
+# Samples: 17K of event 'cycles:u'
+# Event count (approx.): 11824483985
+# Overhead  Command  Shared Object         Symbol
+# ........  .......  ....................  .....................................................
+     8.83%  perl     perl                  [.] Perl_wump_active_runops
+     7.53%  perl     perl                  [.] wump_local_find
+     3.69%  perl     perl                  [.] wump_short_read_try
+     2.80%  perl     perl                  [.] Perl_sv_clear
+     2.77%  perl     perl                  [.] Perl_sv_free2
+     2.72%  perl     perl                  [.] wump_borrow_start
+     2.36%  perl     perl                  [.] Perl_newSV_type
+     2.00%  perl     perl                  [.] Perl_leave_scope
+     1.99%  perl     perl                  [.] wump_read_try_begin
+     1.89%  perl     perl                  [.] Perl_wump_exec_entersub
+     1.76%  perl     perl                  [.] Perl_wump_gv_sv
+     1.74%  perl     perl                  [.] wump_memory_impl_sv_setsv_flags
+     1.74%  perl     libc.so.6             [.] __libc_calloc
+     1.57%  perl     perl                  [.] wump_borrow_release.part.0
+     1.46%  perl     perl                  [.] Perl_pp_aassign
+     1.34%  perl     perl                  [.] wump_registry_lookup
+     1.22%  perl     perl                  [.] Perl_sv_2mortal
+     1.18%  perl     perl                  [.] wump_memory_impl_hv_common
+     1.15%  perl     perl                  [.] Perl_wump_memory_shared
+     1.09%  perl     perl                  [.] Perl_wump_gv_av
+     1.06%  perl     libc.so.6             [.] cfree
+     0.97%  perl     perl                  [.] Perl_leave_adjust_stacks
+     0.92%  perl     perl                  [.] Perl_new_sv.isra.0
+     0.90%  perl     perl                  [.] Perl_sv_setsv_flags
+     0.86%  perl     perl                  [.] Perl_pp_padrange
+     0.80%  perl     perl                  [.] Perl_wump_is_shared
+     0.79%  perl     perl                  [.] Perl_mg_magical
+     0.74%  perl     perl                  [.] Perl_wump_readable
+     0.72%  perl     perl                  [.] Perl_wump_write_impl_multiconcat
+     0.69%  perl     perl                  [.] Perl_free_tmps
+     0.66%  perl     perl                  [.] Perl_wump_exec_leavesub
+     0.61%  perl     perl                  [.] Perl_wump_cv_depth
+     0.59%  perl     perl                  [.] Perl_wump_exec_multideref
+     0.58%  perl     perl                  [.] Perl_mg_find
+     0.57%  perl     perl                  [.] wump_registry_enter
+     0.57%  perl     perl                  [.] wump_local_origin
+     0.56%  perl     perl                  [.] Perl_pp_leavesub
+     0.56%  perl     perl                  [.] wump_find_key
+     0.55%  perl     perl                  [.] Perl_wump_method_impl_method_named
+     0.54%  perl     perl                  [.] Perl_wump_scalar_snapshot
+     0.53%  perl     perl                  [.] wump_mutation_begin

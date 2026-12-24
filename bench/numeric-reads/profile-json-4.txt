@@ -1,0 +1,48 @@
+# To display the perf.data header info, please use --header/--header-only options.
+# Total Lost Samples: 0
+# Samples: 53K of event 'cycles:u'
+# Event count (approx.): 21769472951
+# Overhead  Command  Shared Object         Symbol
+# ........  .......  ....................  ...................................................
+    10.63%  perl     perl                  [.] wump_short_read_try
+     5.12%  perl     perl                  [.] Perl_wump_active_runops
+     4.45%  perl     perl                  [.] wump_memory_write_lock
+     3.94%  perl     libc.so.6             [.] pthread_mutex_lock
+     3.82%  perl     perl                  [.] wump_local_find
+     1.83%  perl     perl                  [.] Perl_leave_scope
+     1.63%  perl     perl                  [.] wump_borrow_start
+     1.62%  perl     perl                  [.] Perl_sv_free2
+     1.51%  perl     perl                  [.] Perl_sv_clear
+     1.48%  perl     perl                  [.] Perl_wump_gv_sv
+     1.31%  perl     perl                  [.] Perl_wump_xs_check
+     1.28%  perl     libc.so.6             [.] 0x0000000000098184
+     1.22%  perl     perl                  [.] wump_read_try_begin
+     1.19%  perl     libc.so.6             [.] __libc_calloc
+     1.13%  perl     perl                  [.] Perl_newSV_type
+     1.06%  perl     perl                  [.] wump_memory_impl_sv_setsv_flags
+     1.03%  perl     perl                  [.] wump_borrow_release.part.0
+     0.80%  perl     [unknown]             [k] 0xffffffffbb133cd3
+     0.79%  perl     perl                  [.] Perl_wump_exec_entersub
+     0.78%  perl     libc.so.6             [.] cfree
+     0.78%  perl     perl                  [.] Perl_new_sv.isra.0
+     0.78%  perl     perl                  [.] Perl_pp_aassign
+     0.71%  perl     perl                  [.] wump_memory_impl_hv_common
+     0.70%  perl     perl                  [.] wump_registry_lookup
+     0.70%  perl     perl                  [.] Perl_wump_gv_av
+     0.69%  perl     [unknown]             [k] 0xffffffffbb704258
+     0.66%  perl     libc.so.6             [.] 0x0000000000090586
+     0.65%  perl     perl                  [.] Perl_leave_adjust_stacks
+     0.63%  perl     [unknown]             [k] 0xffffffffbbc00000
+     0.63%  perl     [unknown]             [k] 0xffffffffbbc00096
+     0.58%  perl     perl                  [.] Perl_wump_metadata_begin
+     0.58%  perl     perl                  [.] Perl_sv_setsv_flags
+     0.58%  perl     perl                  [.] Perl_wump_memory_shared
+     0.57%  perl     perl                  [.] Perl_sv_2mortal
+     0.56%  perl     perl                  [.] Perl_save_destructor_x
+     0.56%  perl     perl                  [.] Perl_wump_exec_multideref
+     0.55%  perl     perl                  [.] Perl_wump_write_impl_multiconcat
+     0.55%  perl     [unknown]             [k] 0xffffffffbbb64fb9
+     0.55%  perl     [unknown]             [k] 0xffffffffbb130b24
+     0.55%  perl     perl                  [.] Perl_pp_padrange
+     0.54%  perl     perl                  [.] Perl_wump_exec_leavesub
+     0.51%  perl     perl                  [.] Perl_mg_magical

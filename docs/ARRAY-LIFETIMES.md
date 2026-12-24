@@ -156,3 +156,6 @@ The next experiment should separate the cost of protecting numeric
 reads from the arithmetic itself. Compare private and published operands
 under contention and test first publication during a read. Even removing
 the entire measured 20.9% would leave a substantial gap to the stock pools.
+
+The [numeric read experiments](NUMERIC-READS.md) measure private and
+published operands, first publication and bounded arithmetic sequences.
